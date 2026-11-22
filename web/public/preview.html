@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Flashcard Maker - Local Preview</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    .perspective-1000 { perspective: 1000px; }
+    .transform-style-3d { transform-style: preserve-3d; }
+    .backface-hidden { backface-visibility: hidden; -webkit-backface-visibility: hidden; }
+    .rotate-y-180 { transform: rotateY(180deg); }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-900 min-h-screen">
+  <div class="max-w-6xl mx-auto px-4 py-8">
+    <header class="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-6 border-b border-slate-200">
+      <div>
+        <div class="flex items-center gap-2">
+          <span class="p-2 bg-indigo-600 text-white rounded-lg shadow-sm">⚡</span>
+          <h1 class="text-2xl font-bold tracking-tight text-slate-900">Flashcard Maker</h1>
+          <span class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
+            Local & Vercel Ready
+          </span>
+        </div>
+        <p class="text-sm text-slate-500 mt-1">Convert lecture notes and study materials into atomic Anki flashcards.</p>
+      </div>
+      <div class="flex items-center gap-2">
+        <select id="modeSelect" class="text-xs font-medium bg-white border border-slate-200 rounded-lg px-3 py-1.5 focus:outline-none">
+          <option value="local">Local MLX Qwen (localhost:8000)</option>
+          <option value="ollama">Local Ollama (localhost:11434)</option>
+          <option value="heuristic" selected>Fast Heuristic (Zero Setup)</option>
+        </select>
+      </div>
+    </header>
+
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 mt-6">
+      <!-- Left Column: Input -->
+      <div class="lg:col-span-5 flex flex-col gap-4">
+        <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col gap-3">
+          <div class="flex items-center justify-between">
+            <label class="text-sm font-semibold text-slate-800">Source Notes / Text</label>
+            <button id="loadSampleBtn" class="text-xs text-indigo-600 hover:text-indigo-800 font-medium">Load Sample</button>
+          </div>
+          <textarea id="inputText" rows="12" placeholder="Paste notes, textbook paragraphs, or questions here..." class="w-full p-3 text-sm rounded-xl border border-slate-200 font-mono bg-slate-50/50 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"></textarea>
+          <button id="generateBtn" class="w-full py-3 px-4 rounded-xl font-medium text-white bg-indigo-600 hover:bg-indigo-700 transition-all shadow-sm shadow-indigo-200">
+            Extract Flashcards
+          </button>
+        </div>
+      </div>
+
+      <!-- Right Column: Deck -->
+      <div class="lg:col-span-7 flex flex-col gap-4">
+        <div id="emptyState" class="bg-white rounded-2xl border border-slate-200 shadow-sm p-12 flex flex-col items-center justify-center text-center text-slate-400 min-h-[440px]">
+          <div class="p-4 bg-slate-50 rounded-full mb-3 text-2xl">📖</div>
+          <h3 class="font-semibold text-slate-700 text-base">No flashcards loaded</h3>
+          <p class="text-xs text-slate-400 max-w-sm mt-1">Paste your notes and click &quot;Extract Flashcards&quot; to begin studying.</p>
+        </div>
+
+        <div id="deckContainer" class="hidden bg-white rounded-2xl border border-slate-200 shadow-sm p-6 flex flex-col gap-4">
+          <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+            <span class="text-xs font-semibold text-slate-700" id="cardCounter">Card 1 of 1</span>
+            <span class="text-xs font-medium text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-100" id="masteredBadge">0 Mastered</span>
+          </div>
+
+          <!-- Flip Card -->
+          <div class="perspective-1000 w-full min-h-[280px] cursor-pointer select-none" id="flashcardWrapper">
+            <div id="flashcard" class="relative w-full min-h-[280px] rounded-2xl p-8 border border-slate-200 transition-transform duration-500 transform-style-3d bg-white shadow-sm flex flex-col justify-between">
+              <div class="flex items-center justify-between">
+                <span id="cardBadge" class="text-xs uppercase tracking-wider font-semibold px-2 py-0.5 rounded bg-indigo-50 text-indigo-700">Question / Front</span>
+                <span class="text-xs text-slate-400">Click or Space to flip</span>
+              </div>
+              <div class="my-auto py-6">
+                <p id="cardContent" class="text-center text-lg font-medium text-slate-900 leading-relaxed"></p>
+              </div>
+              <div class="text-center text-xs text-slate-400">Front Side</div>
+            </div>
+          </div>
+
+          <!-- Controls -->
+          <div class="flex items-center justify-between pt-2">
+            <div class="flex items-center gap-2">
+              <button id="prevBtn" class="px-3 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-medium">← Prev</button>
+              <button id="nextBtn" class="px-3 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-medium">Next →</button>
+            </div>
+            <button id="masterBtn" class="px-3 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-medium">✓ Mark Mastered</button>
+          </div>
+
+          <!-- Exports -->
+          <div class="pt-4 border-t border-slate-100 flex items-center justify-between">
+            <span class="text-xs text-slate-500">Export:</span>
+            <div class="flex items-center gap-2">
+              <button id="exportAnkiBtn" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-900 text-white hover:bg-slate-800">Anki (.txt)</button>
+              <button id="exportJsonBtn" class="px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-200 text-slate-700 hover:bg-slate-50">JSON</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const SAMPLE_TEXT = `Deductive reasoning starts with a general hypothesis and examines the possibilities to reach a specific conclusion.
+Inductive reasoning makes broad generalizations from specific observations.
+Supervised Learning: A machine learning paradigm where the algorithm is trained on labeled input-output pairs.
+Unsupervised Learning: Discovers hidden patterns or data groupings without human-labeled responses.
+What is Overfitting?
+Overfitting occurs when a statistical model memorizes noise and details from the training data rather than learning the underlying distribution.`;
+
+    let cards = [];
+    let currentIndex = 0;
+    let isFlipped = false;
+
+    const inputText = document.getElementById("inputText");
+    const loadSampleBtn = document.getElementById("loadSampleBtn");
+    const generateBtn = document.getElementById("generateBtn");
+    const emptyState = document.getElementById("emptyState");
+    const deckContainer = document.getElementById("deckContainer");
+    const flashcard = document.getElementById("flashcard");
+    const flashcardWrapper = document.getElementById("flashcardWrapper");
+    const cardBadge = document.getElementById("cardBadge");
+    const cardContent = document.getElementById("cardContent");
+    const cardCounter = document.getElementById("cardCounter");
+    const masteredBadge = document.getElementById("masteredBadge");
+    const prevBtn = document.getElementById("prevBtn");
+    const nextBtn = document.getElementById("nextBtn");
+    const masterBtn = document.getElementById("masterBtn");
+    const exportAnkiBtn = document.getElementById("exportAnkiBtn");
+    const exportJsonBtn = document.getElementById("exportJsonBtn");
+
+    loadSampleBtn.onclick = () => { inputText.value = SAMPLE_TEXT; };
+
+    function renderCard() {
+      if (!cards.length) return;
+      const c = cards[currentIndex];
+      cardCounter.textContent = `Card ${currentIndex + 1} of ${cards.length}`;
+      masteredBadge.textContent = `${cards.filter(x => x.mastered).length} Mastered`;
+
+      if (isFlipped) {
+        flashcard.classList.add("rotate-y-180", "bg-slate-900", "text-white");
+        flashcard.classList.remove("bg-white", "text-slate-900");
+        cardBadge.textContent = "Answer / Back";
+        cardBadge.className = "text-xs uppercase tracking-wider font-semibold px-2 py-0.5 rounded bg-slate-800 text-slate-200";
+        cardContent.textContent = c.back;
+      } else {
+        flashcard.classList.remove("rotate-y-180", "bg-slate-900", "text-white");
+        flashcard.classList.add("bg-white", "text-slate-900");
+        cardBadge.textContent = "Question / Front";
+        cardBadge.className = "text-xs uppercase tracking-wider font-semibold px-2 py-0.5 rounded bg-indigo-50 text-indigo-700";
+        cardContent.textContent = c.front;
+      }
+    }
+
+    flashcardWrapper.onclick = () => {
+      isFlipped = !isFlipped;
+      renderCard();
+    };
+
+    prevBtn.onclick = () => {
+      if (!cards.length) return;
+      isFlipped = false;
+      currentIndex = (currentIndex - 1 + cards.length) % cards.length;
+      renderCard();
+    };
+
+    nextBtn.onclick = () => {
+      if (!cards.length) return;
+      isFlipped = false;
+      currentIndex = (currentIndex + 1) % cards.length;
+      renderCard();
+    };
+
+    masterBtn.onclick = () => {
+      if (!cards.length) return;
+      cards[currentIndex].mastered = !cards[currentIndex].mastered;
+      renderCard();
+    };
+
+    // Heuristic Extractor
+    function extractHeuristic(text) {
+      const pairs = [];
+      const lines = text.split("\n").map(l => l.trim());
+      for (const line of lines) {
+        if (!line) continue;
+        const inline = line.match(/^[-*•]?\s*([A-Za-z0-9\s/(),_–—]{2,60})\s*[:–—\-]\s+(.{15,})$/);
+        if (inline) {
+          const q = inline[1].endsWith("?") ? inline[1] : "What is " + inline[1] + "?";
+          pairs.push({ front: q, back: inline[2] });
+        }
+      }
+      return pairs;
+    }
+
+    generateBtn.onclick = async () => {
+      const text = inputText.value.trim();
+      if (!text) return;
+      generateBtn.disabled = true;
+      generateBtn.textContent = "Extracting...";
+
+      try {
+        const mode = document.getElementById("modeSelect").value;
+        if (mode === "local") {
+          try {
+            const res = await fetch("http://127.0.0.1:8000/api/extract", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ text })
+            });
+            const data = await res.json();
+            if (data.cards) cards = data.cards;
+          } catch(e) {
+            cards = extractHeuristic(text);
+          }
+        } else {
+          cards = extractHeuristic(text);
+        }
+
+        if (!cards.length) {
+          cards = extractHeuristic(text);
+        }
+
+        if (cards.length) {
+          cards = cards.map(c => ({ ...c, mastered: false }));
+          currentIndex = 0;
+          isFlipped = false;
+          emptyState.classList.add("hidden");
+          deckContainer.classList.remove("hidden");
+          renderCard();
+        } else {
+          alert("No cards could be parsed. Try pasting terms with 'Term: Definition' format.");
+        }
+      } finally {
+        generateBtn.disabled = false;
+        generateBtn.textContent = "Extract Flashcards";
+      }
+    };
+
+    exportAnkiBtn.onclick = () => {
+      const tsv = cards.map(c => `${c.front}\t${c.back}`).join("\n");
+      const blob = new Blob([tsv], { type: "text/tab-separated-values" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "anki_cards.txt";
+      a.click();
+    };
+
+    exportJsonBtn.onclick = () => {
+      const blob = new Blob([JSON.stringify(cards, null, 2)], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "flashcards.json";
+      a.click();
+    };
+
+    window.onkeydown = (e) => {
+      if (e.target.tagName === "TEXTAREA") return;
+      if (e.code === "Space") { e.preventDefault(); isFlipped = !isFlipped; renderCard(); }
+      else if (e.code === "ArrowRight") { nextBtn.click(); }
+      else if (e.code === "ArrowLeft") { prevBtn.click(); }
+    };
+  </script>
+</body>
+</html>

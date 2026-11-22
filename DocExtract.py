@@ -18,12 +18,16 @@ import sys
 from pathlib import Path
 from typing import List, Tuple, Dict, Any
 
-# Auto-re-execute inside local .venv if launched using system Python
-_venv_python = Path(__file__).resolve().parent / ".venv" / "bin" / "python"
-if _venv_python.exists() and sys.executable != str(_venv_python):
-    if os.environ.get("_AUTO_VENV_ACTIVE") != "1":
-        os.environ["_AUTO_VENV_ACTIVE"] = "1"
-        os.execv(str(_venv_python), [str(_venv_python)] + sys.argv)
+# Auto-re-execute inside local .venv if launched using system Python (Cross-platform: Mac/Linux/Windows)
+_venv_dir = Path(__file__).resolve().parent / ".venv"
+_venv_python = _venv_dir / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+try:
+    if _venv_python.exists() and sys.executable != str(_venv_python):
+        if os.environ.get("_AUTO_VENV_ACTIVE") != "1":
+            os.environ["_AUTO_VENV_ACTIVE"] = "1"
+            os.execv(str(_venv_python), [str(_venv_python)] + sys.argv)
+except (PermissionError, OSError):
+    pass
 
 # 1. Primary extractor: Microsoft MarkItDown
 try:
@@ -39,28 +43,57 @@ try:
 except ImportError:
     PYMUPDF_AVAILABLE = False
 
-# 3. Local LLM via Apple Silicon MLX
+# 3. Local LLM: Apple Silicon MLX (Mac) OR Transformers/PyTorch (Windows/Linux)
 try:
-    from mlx_lm import load, generate
+    from mlx_lm import load as mlx_load, generate as mlx_generate
     MLX_AVAILABLE = True
 except ImportError:
     MLX_AVAILABLE = False
 
+try:
+    import torch
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+    TRANSFORMERS_AVAILABLE = True
+except ImportError:
+    TRANSFORMERS_AVAILABLE = False
 
-# Hardcoded Local LLM (Qwen 2.5 3B - optimized for Apple Silicon 8GB Mac)
-MODEL_NAME = "mlx-community/Qwen2.5-3B-Instruct-4bit"
-_MLX_MODEL = None
-_MLX_TOKENIZER = None
+
+# Local LLM Model Configuration
+# Mac (MLX): 4-bit Metal optimized
+# Windows / Linux: standard Hugging Face repository
+MLX_MODEL_NAME = "mlx-community/Qwen2.5-3B-Instruct-4bit"
+HF_MODEL_NAME = "Qwen/Qwen2.5-3B-Instruct"
+
+_LLM_MODEL = None
+_LLM_TOKENIZER = None
 
 
-def get_mlx_model():
-    """Loads and caches the local Qwen 2.5 3B MLX model."""
-    global _MLX_MODEL, _MLX_TOKENIZER
-    if _MLX_MODEL is None or _MLX_TOKENIZER is None:
-        print(f"[LLM] Loading local Qwen 2.5 3B on Apple Metal GPU...")
-        _MLX_MODEL, _MLX_TOKENIZER = load(MODEL_NAME)
-        print("[LLM] Model loaded successfully.")
-    return _MLX_MODEL, _MLX_TOKENIZER
+def get_llm_model():
+    """Loads and caches the local Qwen 2.5 3B model (MLX on Mac, PyTorch on Windows/Linux)."""
+    global _LLM_MODEL, _LLM_TOKENIZER
+    if _LLM_MODEL is not None and _LLM_TOKENIZER is not None:
+        return _LLM_MODEL, _LLM_TOKENIZER
+
+    if MLX_AVAILABLE:
+        print(f"[LLM] Loading local Qwen 2.5 3B on Apple Metal GPU (MLX)...")
+        _LLM_MODEL, _LLM_TOKENIZER = mlx_load(MLX_MODEL_NAME)
+        print("[LLM] MLX Model loaded successfully.")
+    elif TRANSFORMERS_AVAILABLE:
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        print(f"[LLM] Loading Qwen 2.5 3B via Transformers on {device.upper()}...")
+        _LLM_TOKENIZER = AutoTokenizer.from_pretrained(HF_MODEL_NAME)
+        _LLM_MODEL = AutoModelForCausalLM.from_pretrained(
+            HF_MODEL_NAME,
+            torch_dtype=torch.float16 if device == "cuda" else torch.float32,
+            device_map="auto" if device == "cuda" else None
+        )
+        if device == "cpu":
+            _LLM_MODEL.to("cpu")
+        print("[LLM] Transformers Model loaded successfully.")
+    else:
+        raise RuntimeError("Neither MLX (Mac) nor Transformers/PyTorch (Windows/Linux) is installed.")
+
+    return _LLM_MODEL, _LLM_TOKENIZER
 
 
 def extract_with_pymupdf(file_path: Path) -> str:
@@ -118,9 +151,9 @@ def extract_document_text(file_path: Path) -> str:
 def extract_pairs_with_llm(text: str) -> List[Tuple[str, str]]:
     """
     Uses local Qwen 2.5 3B to identify questions and definitions.
-    Splits text into chunks and processes them via Apple Silicon MLX.
+    Runs via Apple Silicon MLX (Mac) or PyTorch/Transformers (Windows/Linux).
     """
-    model, tokenizer = get_mlx_model()
+    model, tokenizer = get_llm_model()
     
     # Chunking: split text into chunks of ~1500-2500 characters
     paragraphs = text.split("\n\n")
@@ -183,40 +216,63 @@ def extract_pairs_with_llm(text: str) -> List[Tuple[str, str]]:
             add_generation_prompt=True
         )
 
-        response = generate(
-            model,
-            tokenizer,
-            prompt=prompt,
-            max_tokens=1024,
-            verbose=False
-        ).strip()
-
-        # Extract JSON from output
-        json_match = re.search(r"\[\s*\{.*\}\s*\]", response, re.DOTALL)
-        if json_match:
-            raw_json = json_match.group(0)
+        if MLX_AVAILABLE:
+            response = mlx_generate(
+                model,
+                tokenizer,
+                prompt=prompt,
+                max_tokens=1024,
+                verbose=False
+            ).strip()
         else:
-            raw_json = response
+            inputs = tokenizer(prompt, return_tensors="pt").to(model.device)
+            with torch.no_grad():
+                outputs = model.generate(**inputs, max_new_tokens=1024, temperature=0.2, do_sample=False)
+            response = tokenizer.decode(outputs[0][inputs.input_ids.shape[1]:], skip_special_tokens=True).strip()
 
-        try:
-            parsed = json.loads(raw_json)
-            chunk_pairs = 0
-            if isinstance(parsed, list):
-                for item in parsed:
-                    if not isinstance(item, dict):
-                        continue
-                    # Universal mapping: front/back or question/answer or term/definition
-                    f = item.get("front") or item.get("question") or item.get("term")
-                    b = item.get("back") or item.get("answer") or item.get("definition")
-                    if f and b:
-                        f_clean = str(f).strip()
-                        b_clean = str(b).strip()
-                        if f_clean and b_clean:
-                            all_pairs.append((f_clean, b_clean))
-                            chunk_pairs += 1
-            print(f" found {chunk_pairs} pair(s).")
-        except json.JSONDecodeError:
-            print(" (JSON parsing skipped, heuristic fallback for chunk)")
+        # Clean and robustly extract JSON from LLM output
+        cleaned_response = response.strip()
+        if "```" in cleaned_response:
+            cleaned_response = re.sub(r"^```(?:json)?\s*", "", cleaned_response, flags=re.MULTILINE)
+            cleaned_response = re.sub(r"```\s*$", "", cleaned_response, flags=re.MULTILINE).strip()
+
+        chunk_pairs: List[Tuple[str, str]] = []
+        
+        # 1. Try standard JSON parsing
+        json_match = re.search(r"\[\s*\{[\s\S]*\}\s*\]", cleaned_response)
+        if json_match:
+            try:
+                parsed = json.loads(json_match.group(0))
+                if isinstance(parsed, list):
+                    for item in parsed:
+                        if isinstance(item, dict):
+                            f = item.get("front") or item.get("question") or item.get("term")
+                            b = item.get("back") or item.get("answer") or item.get("definition")
+                            if f and b:
+                                chunk_pairs.append((str(f).strip(), str(b).strip()))
+            except Exception:
+                pass
+
+        # 2. Resilient Regex extraction for individual JSON objects
+        if not chunk_pairs:
+            pattern = re.finditer(
+                r'\{[^{}]*"(?:front|question|term)"\s*:\s*"((?:\\.|[^"\\])*)"\s*,\s*"(?:back|answer|definition)"\s*:\s*"((?:\\.|[^"\\])*)"[^{}]*\}',
+                cleaned_response,
+                re.DOTALL
+            )
+            for m in pattern:
+                f = m.group(1).replace('\\"', '"').replace('\\n', '\n').strip()
+                b = m.group(2).replace('\\"', '"').replace('\\n', '\n').strip()
+                if f and b:
+                    chunk_pairs.append((f, b))
+
+        # 3. Fallback to heuristic parser for this chunk if JSON had no valid pairs
+        if not chunk_pairs:
+            print(" (LLM output unparsed, using heuristic fallback for chunk)...", end="", flush=True)
+            chunk_pairs = extract_pairs_heuristic(chunk)
+
+        all_pairs.extend(chunk_pairs)
+        print(f" found {len(chunk_pairs)} pair(s).")
 
     return all_pairs
 
@@ -307,15 +363,16 @@ def process_file(file_path: Path, use_llm: bool = True, output_format: str = "md
 
     # 2. Q&A / Definition Identification
     pairs: List[Tuple[str, str]] = []
-    if use_llm and MLX_AVAILABLE:
+    llm_ready = MLX_AVAILABLE or TRANSFORMERS_AVAILABLE
+    if use_llm and llm_ready:
         try:
             pairs = extract_pairs_with_llm(raw_text)
         except Exception as e:
             print(f"[Warning] LLM processing error: {e}. Falling back to heuristic rules...")
             pairs = extract_pairs_heuristic(raw_text)
     else:
-        if use_llm and not MLX_AVAILABLE:
-            print("[Notice] MLX is not installed. Using heuristic rules.")
+        if use_llm and not llm_ready:
+            print("[Notice] Neither MLX nor Transformers is installed. Using heuristic rules.")
         pairs = extract_pairs_heuristic(raw_text)
 
     # 3. Fallback if no pairs detected
