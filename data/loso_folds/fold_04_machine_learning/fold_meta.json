@@ -1,0 +1,12 @@
+{
+  "fold_name": "fold_04_machine_learning",
+  "held_out_subject": "04_machine_learning",
+  "train_count": 8,
+  "val_count": 2,
+  "train_subjects": [
+    "01_cellular_biology",
+    "02_macroeconomics",
+    "03_contract_law",
+    "05_thermodynamics"
+  ]
+}

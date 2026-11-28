@@ -1,7 +1,13 @@
 .venv/
+.vercel/
 __pycache__/
 *.pyc
 .DS_Store
+.env
+web/.env*
+!web/.env.example
 
 web/node_modules/
 web/.next/
+outputs/
+*.tsbuildinfo

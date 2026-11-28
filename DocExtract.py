@@ -20,7 +20,10 @@ from typing import List, Tuple, Dict, Any
 
 # Auto-re-execute inside local .venv if launched using system Python (Cross-platform: Mac/Linux/Windows)
 _venv_dir = Path(__file__).resolve().parent / ".venv"
-_venv_python = _venv_dir / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+_venv_python = next(
+    (p for p in (_venv_dir / "Scripts/python.exe", _venv_dir / "python.exe", _venv_dir / "bin/python") if p.exists()),
+    _venv_dir / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python"),
+)
 try:
     if _venv_python.exists() and sys.executable != str(_venv_python):
         if os.environ.get("_AUTO_VENV_ACTIVE") != "1":
@@ -52,10 +55,16 @@ except ImportError:
 
 try:
     import torch
-    from transformers import AutoModelForCausalLM, AutoTokenizer
+    from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
     TRANSFORMERS_AVAILABLE = True
 except ImportError:
     TRANSFORMERS_AVAILABLE = False
+
+try:
+    from peft import PeftModel
+    PEFT_AVAILABLE = True
+except ImportError:
+    PEFT_AVAILABLE = False
 
 
 # Local LLM Model Configuration
@@ -66,30 +75,58 @@ HF_MODEL_NAME = "Qwen/Qwen2.5-3B-Instruct"
 
 _LLM_MODEL = None
 _LLM_TOKENIZER = None
+_ACTIVE_ADAPTER = None
 
 
-def get_llm_model():
-    """Loads and caches the local Qwen 2.5 3B model (MLX on Mac, PyTorch on Windows/Linux)."""
-    global _LLM_MODEL, _LLM_TOKENIZER
-    if _LLM_MODEL is not None and _LLM_TOKENIZER is not None:
+def get_llm_model(adapter_path: str | None = None):
+    """Loads and caches the local Qwen 2.5 3B model (MLX on Mac, CUDA 4-bit/FP16 or CPU on Windows/Linux)."""
+    global _LLM_MODEL, _LLM_TOKENIZER, _ACTIVE_ADAPTER
+    resolved_adapter = adapter_path or os.environ.get("FLASHCARD_ADAPTER_PATH")
+    if _LLM_MODEL is not None and _LLM_TOKENIZER is not None and _ACTIVE_ADAPTER == resolved_adapter:
         return _LLM_MODEL, _LLM_TOKENIZER
 
     if MLX_AVAILABLE:
-        print(f"[LLM] Loading local Qwen 2.5 3B on Apple Metal GPU (MLX)...")
-        _LLM_MODEL, _LLM_TOKENIZER = mlx_load(MLX_MODEL_NAME)
-        print("[LLM] MLX Model loaded successfully.")
+        if _LLM_MODEL is None:
+            print(f"[LLM] Loading local Qwen 2.5 3B on Apple Metal GPU (MLX)...")
+            _LLM_MODEL, _LLM_TOKENIZER = mlx_load(MLX_MODEL_NAME)
+            print("[LLM] MLX Model loaded successfully.")
     elif TRANSFORMERS_AVAILABLE:
         device = "cuda" if torch.cuda.is_available() else "cpu"
-        print(f"[LLM] Loading Qwen 2.5 3B via Transformers on {device.upper()}...")
-        _LLM_TOKENIZER = AutoTokenizer.from_pretrained(HF_MODEL_NAME)
-        _LLM_MODEL = AutoModelForCausalLM.from_pretrained(
-            HF_MODEL_NAME,
-            torch_dtype=torch.float16 if device == "cuda" else torch.float32,
-            device_map="auto" if device == "cuda" else None
-        )
-        if device == "cpu":
-            _LLM_MODEL.to("cpu")
-        print("[LLM] Transformers Model loaded successfully.")
+        if _LLM_MODEL is None or _LLM_TOKENIZER is None:
+            print(f"[LLM] Loading Qwen 2.5 3B via Transformers on {device.upper()}...")
+            _LLM_TOKENIZER = AutoTokenizer.from_pretrained(HF_MODEL_NAME)
+
+            load_kwargs: Dict[str, Any] = {}
+            if device == "cuda":
+                try:
+                    load_kwargs["quantization_config"] = BitsAndBytesConfig(
+                        load_in_4bit=True,
+                        bnb_4bit_quant_type="nf4",
+                        bnb_4bit_compute_dtype=torch.float16,
+                        bnb_4bit_use_double_quant=True,
+                    )
+                    load_kwargs["device_map"] = "auto"
+                    load_kwargs["torch_dtype"] = torch.float16
+                except Exception:
+                    load_kwargs = {"torch_dtype": torch.float16, "device_map": "auto"}
+            else:
+                load_kwargs = {"torch_dtype": torch.float32}
+
+            _LLM_MODEL = AutoModelForCausalLM.from_pretrained(HF_MODEL_NAME, **load_kwargs)
+            if device == "cpu":
+                _LLM_MODEL.to("cpu")
+            print("[LLM] Transformers Model loaded successfully.")
+        elif PEFT_AVAILABLE and isinstance(_LLM_MODEL, PeftModel):
+            # Strip previous LoRA adapter in-place without reloading base weights into VRAM
+            _LLM_MODEL = _LLM_MODEL.unload()
+
+        if resolved_adapter:
+            if not PEFT_AVAILABLE:
+                raise RuntimeError("peft is required to load a LoRA adapter. Run `pip install peft`.")
+            print(f"[LLM] Loading LoRA adapter from {resolved_adapter}...")
+            _LLM_MODEL = PeftModel.from_pretrained(_LLM_MODEL, resolved_adapter)
+
+        _ACTIVE_ADAPTER = resolved_adapter
     else:
         raise RuntimeError("Neither MLX (Mac) nor Transformers/PyTorch (Windows/Linux) is installed.")
 
@@ -148,12 +185,12 @@ def extract_document_text(file_path: Path) -> str:
     )
 
 
-def extract_pairs_with_llm(text: str) -> List[Tuple[str, str]]:
+def extract_pairs_with_llm(text: str, adapter_path: str | None = None) -> List[Tuple[str, str]]:
     """
     Uses local Qwen 2.5 3B to identify questions and definitions.
     Runs via Apple Silicon MLX (Mac) or PyTorch/Transformers (Windows/Linux).
     """
-    model, tokenizer = get_llm_model()
+    model, tokenizer = get_llm_model(adapter_path=adapter_path)
     
     # Chunking: split text into chunks of ~1500-2500 characters
     paragraphs = text.split("\n\n")
@@ -227,7 +264,7 @@ def extract_pairs_with_llm(text: str) -> List[Tuple[str, str]]:
         else:
             inputs = tokenizer(prompt, return_tensors="pt").to(model.device)
             with torch.no_grad():
-                outputs = model.generate(**inputs, max_new_tokens=1024, temperature=0.2, do_sample=False)
+                outputs = model.generate(**inputs, max_new_tokens=1024, do_sample=False)
             response = tokenizer.decode(outputs[0][inputs.input_ids.shape[1]:], skip_special_tokens=True).strip()
 
         # Clean and robustly extract JSON from LLM output
@@ -352,7 +389,7 @@ def export_pairs(pairs: List[Tuple[str, str]], input_path: Path, output_format: 
     return output_path
 
 
-def process_file(file_path: Path, use_llm: bool = True, output_format: str = "md") -> Path:
+def process_file(file_path: Path, use_llm: bool = True, output_format: str = "md", adapter_path: str | None = None) -> Path:
     """End-to-end pipeline for a single document."""
     print(f"\n==========================================")
     print(f"Processing: {file_path.name}")
@@ -366,7 +403,7 @@ def process_file(file_path: Path, use_llm: bool = True, output_format: str = "md
     llm_ready = MLX_AVAILABLE or TRANSFORMERS_AVAILABLE
     if use_llm and llm_ready:
         try:
-            pairs = extract_pairs_with_llm(raw_text)
+            pairs = extract_pairs_with_llm(raw_text, adapter_path=adapter_path)
         except Exception as e:
             print(f"[Warning] LLM processing error: {e}. Falling back to heuristic rules...")
             pairs = extract_pairs_heuristic(raw_text)
@@ -408,6 +445,12 @@ def main():
         action="store_true",
         help="Disable local LLM and use fast regex/heuristic matching only."
     )
+    parser.add_argument(
+        "--adapter",
+        type=str,
+        default=None,
+        help="Optional path to a trained LoRA adapter directory (e.g. outputs/loso_adapters/fold_01_cellular_biology)."
+    )
 
     args = parser.parse_args()
     supported_exts = {".pdf", ".docx", ".doc", ".pptx", ".ppt"}
@@ -423,7 +466,7 @@ def main():
             sys.exit(1)
         print(f"Found {len(candidates)} document(s) in current directory.")
         for cand in candidates:
-            process_file(cand, use_llm=use_llm, output_format=args.format)
+            process_file(cand, use_llm=use_llm, output_format=args.format, adapter_path=args.adapter)
         return
 
     target = Path(args.input)
@@ -433,9 +476,9 @@ def main():
             print(f"No supported document files found in directory: {target}")
             return
         for f in files:
-            process_file(f, use_llm=use_llm, output_format=args.format)
+            process_file(f, use_llm=use_llm, output_format=args.format, adapter_path=args.adapter)
     elif target.is_file():
-        process_file(target, use_llm=use_llm, output_format=args.format)
+        process_file(target, use_llm=use_llm, output_format=args.format, adapter_path=args.adapter)
     else:
         print(f"Error: Path '{args.input}' does not exist.")
         sys.exit(1)

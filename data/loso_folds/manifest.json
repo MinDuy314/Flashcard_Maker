@@ -1,0 +1,62 @@
+[
+  {
+    "fold_name": "fold_01_cellular_biology",
+    "held_out_subject": "01_cellular_biology",
+    "train_count": 8,
+    "val_count": 2,
+    "train_subjects": [
+      "02_macroeconomics",
+      "03_contract_law",
+      "04_machine_learning",
+      "05_thermodynamics"
+    ]
+  },
+  {
+    "fold_name": "fold_02_macroeconomics",
+    "held_out_subject": "02_macroeconomics",
+    "train_count": 8,
+    "val_count": 2,
+    "train_subjects": [
+      "01_cellular_biology",
+      "03_contract_law",
+      "04_machine_learning",
+      "05_thermodynamics"
+    ]
+  },
+  {
+    "fold_name": "fold_03_contract_law",
+    "held_out_subject": "03_contract_law",
+    "train_count": 8,
+    "val_count": 2,
+    "train_subjects": [
+      "01_cellular_biology",
+      "02_macroeconomics",
+      "04_machine_learning",
+      "05_thermodynamics"
+    ]
+  },
+  {
+    "fold_name": "fold_04_machine_learning",
+    "held_out_subject": "04_machine_learning",
+    "train_count": 8,
+    "val_count": 2,
+    "train_subjects": [
+      "01_cellular_biology",
+      "02_macroeconomics",
+      "03_contract_law",
+      "05_thermodynamics"
+    ]
+  },
+  {
+    "fold_name": "fold_05_thermodynamics",
+    "held_out_subject": "05_thermodynamics",
+    "train_count": 8,
+    "val_count": 2,
+    "train_subjects": [
+      "01_cellular_biology",
+      "02_macroeconomics",
+      "03_contract_law",
+      "04_machine_learning"
+    ]
+  }
+]
