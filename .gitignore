@@ -9,5 +9,9 @@ web/.env*
 
 web/node_modules/
 web/.next/
+web/data/
+*.db
+*.db-shm
+*.db-wal
 outputs/
 *.tsbuildinfo

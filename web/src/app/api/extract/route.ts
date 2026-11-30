@@ -119,17 +119,25 @@ export async function POST(req: Request) {
     const {
       text,
       adapter,
-      mode = "local", // "local" | "ollama" | "cloud" | "heuristic"
-      apiBase = process.env.LLM_API_BASE || "http://127.0.0.1:8000",
-      apiKey = process.env.LLM_API_KEY || "",
-      model = process.env.LLM_MODEL || "qwen2.5:3b",
+      mode = "local", // "local" | "ollama" | "heuristic"
+      model = process.env.OLLAMA_DEFAULT_MODEL || "qwen2.5:3b",
     } = body;
 
     if (!text || typeof text !== "string" || text.trim().length === 0) {
       return NextResponse.json({ error: "Text content is required." }, { status: 400 });
     }
 
-    // Mode 1: Fast Heuristic
+    if (mode === "cloud") {
+      return NextResponse.json(
+        {
+          error:
+            "Cloud AI providers are disabled under the local-first AI architecture. Choose Local Qwen, Local Ollama, or Heuristic fallback.",
+        },
+        { status: 400 }
+      );
+    }
+
+    // Mode 1: Fast Heuristic (Non-AI)
     if (mode === "heuristic") {
       const cards = extractHeuristic(text);
       return NextResponse.json({
@@ -139,7 +147,7 @@ export async function POST(req: Request) {
       });
     }
 
-    // Mode 2: Local / Tailscale Funnel Python Bridge (api_server.py running DocExtract.py)
+    // Mode 2: Local Python Bridge (api_server.py running DocExtract.py)
     if (mode === "local") {
       const backendUrl = (process.env.BACKEND_URL || "http://127.0.0.1:8000").replace(/\/+$/, "");
       const backendSecret = process.env.BACKEND_API_SECRET || "";
@@ -160,7 +168,7 @@ export async function POST(req: Request) {
 
         if (localRes.status === 401) {
           return NextResponse.json(
-            { error: "Backend authentication failed. Check BACKEND_API_SECRET on Vercel and your laptop." },
+            { error: "Local backend authentication failed. Check BACKEND_API_SECRET on the server." },
             { status: 502 }
           );
         }
@@ -171,17 +179,16 @@ export async function POST(req: Request) {
           if (receivedCards.length > 0) {
             return NextResponse.json({ cards: receivedCards, source: data.source || "local-backend" });
           }
-          // If local server returned empty, generate fallback cards
           const fallback = extractHeuristic(text);
           return NextResponse.json({
             cards: fallback.length > 0 ? fallback : [{ front: "Core Summary", back: text.trim().slice(0, 300) }],
             source: "local-backend-fallback",
           });
         }
-      } catch (err: any) {
-        console.warn(`Backend API at ${backendUrl} unreachable:`, err.message);
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : "Unknown error";
+        console.warn(`Local Python API at ${backendUrl} unreachable:`, msg);
       }
-      // If local server is not running, gracefully try Ollama or fallback to Heuristic
     }
 
     // Mode 3: Local Ollama (http://127.0.0.1:11434/api/chat -> /api/generate)
@@ -211,11 +218,12 @@ export async function POST(req: Request) {
           const jsonMatch = content.match(/\[\s*\{[\s\S]*\}\s*\]/);
           if (jsonMatch) {
             const cards = JSON.parse(jsonMatch[0]);
-            return NextResponse.json({ cards, source: "ollama" });
+            return NextResponse.json({ cards, source: `ollama:${targetModel}` });
           }
         }
-      } catch (err: any) {
-        console.warn(`Ollama /api/chat at ${ollamaBase} unreachable:`, err.message);
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : "Unknown error";
+        console.warn(`Ollama /api/chat at ${ollamaBase} unreachable:`, msg);
       }
 
       try {
@@ -237,60 +245,25 @@ export async function POST(req: Request) {
           const jsonMatch = content.match(/\[\s*\{[\s\S]*\}\s*\]/);
           if (jsonMatch) {
             const cards = JSON.parse(jsonMatch[0]);
-            return NextResponse.json({ cards, source: "ollama" });
+            return NextResponse.json({ cards, source: `ollama:${targetModel}` });
           }
         }
-      } catch (err: any) {
-        console.warn(`Ollama /api/generate at ${ollamaBase} unreachable:`, err.message);
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : "Unknown error";
+        console.warn(`Ollama /api/generate at ${ollamaBase} unreachable:`, msg);
       }
     }
 
-    // Mode 4: Cloud OpenAI-compatible endpoint (OpenRouter, Groq, Together, DeepSeek)
-    if (mode === "cloud" || (apiKey && apiKey.length > 0)) {
-      try {
-        const endpoint = apiBase.endsWith("/chat/completions")
-          ? apiBase
-          : `${apiBase.replace(/\/+$/, "")}/chat/completions`;
-
-        const cloudRes = await fetch(endpoint, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${apiKey}`,
-          },
-          body: JSON.stringify({
-            model: model || "qwen/qwen-2.5-7b-instruct",
-            messages: [
-              { role: "system", content: SYSTEM_PROMPT },
-              { role: "user", content: `Document text:\n"""\n${text}\n"""` },
-            ],
-            temperature: 0.2,
-          }),
-        });
-
-        if (cloudRes.ok) {
-          const data = await cloudRes.json();
-          const content = data.choices?.[0]?.message?.content || "";
-          const jsonMatch = content.match(/\[\s*\{[\s\S]*\}\s*\]/);
-          if (jsonMatch) {
-            const cards = JSON.parse(jsonMatch[0]);
-            return NextResponse.json({ cards, source: "cloud" });
-          }
-        }
-      } catch (err: any) {
-        console.error("Cloud LLM request failed:", err.message);
-      }
-    }
-
-    // Final Fallback: Heuristic extraction so user always receives results
+    // Explicit Non-AI Heuristic Fallback when local inference engines are unreachable
     const fallbackCards = extractHeuristic(text);
     return NextResponse.json({
       cards: fallbackCards,
       source: "heuristic-fallback",
       warning:
-        "Local Qwen server (127.0.0.1:8000 / Ollama) was not detected. Extracted flashcards using fast rule-based parser.",
+        "Local Qwen (127.0.0.1:8000) and Ollama (127.0.0.1:11434) were unreachable. Used local non-AI heuristic extraction; no data was sent to cloud AI.",
     });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message || "Failed to process text." }, { status: 500 });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : "Failed to process text.";
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }
