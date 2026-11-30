@@ -19,8 +19,11 @@ import {
   X,
   ShieldCheck,
   FlaskConical,
+  RotateCcw,
 } from "lucide-react";
 import { closeAllUserDatabases } from "@/lib/storage/indexeddb";
+import { resetDemoWorkspace } from "@/lib/storage/demoSeeder";
+import { DEMO_NAMESPACE } from "@/lib/storage/namespace";
 
 const NAV_ITEMS = [
   { href: "/", label: "Quick Studio", icon: Sparkles, protected: false },
@@ -37,10 +40,29 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const { data: session, status } = useSession();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [resettingDemo, setResettingDemo] = useState(false);
 
   const handleSignOut = async () => {
     await closeAllUserDatabases();
     await signOut({ callbackUrl: "/login" });
+  };
+
+  const handleResetDemo = async () => {
+    if (!session?.user?.id || !session.user.isDemo || resettingDemo) return;
+    if (
+      !window.confirm(
+        "Reset the Demo Sandbox workspace back to its initial sample notes, deck, and flashcards?"
+      )
+    ) {
+      return;
+    }
+    setResettingDemo(true);
+    try {
+      await resetDemoWorkspace(DEMO_NAMESPACE, session.user.id);
+      window.location.reload();
+    } finally {
+      setResettingDemo(false);
+    }
   };
 
   const isAuthPage =
@@ -62,12 +84,23 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <code>demo_sandbox</code> browser store and never touches real user accounts.
               </span>
             </div>
-            <Link
-              href="/register"
-              className="font-semibold text-amber-900 underline hover:text-amber-700"
-            >
-              Create personal account
-            </Link>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={handleResetDemo}
+                disabled={resettingDemo}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-amber-300 bg-white/80 hover:bg-white font-medium text-amber-900 disabled:opacity-50"
+              >
+                <RotateCcw className="w-3 h-3" />
+                {resettingDemo ? "Resetting..." : "Reset Demo Data"}
+              </button>
+              <Link
+                href="/register"
+                className="font-semibold text-amber-900 underline hover:text-amber-700"
+              >
+                Create personal account
+              </Link>
+            </div>
           </div>
         </div>
       )}

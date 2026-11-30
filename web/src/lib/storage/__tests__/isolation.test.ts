@@ -9,7 +9,10 @@ import {
   resolveStorageNamespace,
   StorageAuthorizationError,
 } from "@/lib/storage/namespace";
-import { ensureDemoWorkspaceSeeded } from "@/lib/storage/demoSeeder";
+import {
+  ensureDemoWorkspaceSeeded,
+  resetDemoWorkspace,
+} from "@/lib/storage/demoSeeder";
 import type { FlashcardDeck } from "@/types";
 
 describe("Local-First IndexedDB Account Isolation", () => {
@@ -60,7 +63,7 @@ describe("Local-First IndexedDB Account Isolation", () => {
     expect(await dbB.get("decks", "deck-private-a")).toBeUndefined();
   });
 
-  it("seeds demo workspace only inside the isolated demo namespace", async () => {
+  it("seeds demo workspace only inside the isolated demo namespace and resets to initial state", async () => {
     const nsReal = resolveStorageNamespace({ id: "real-user-1", role: "user", isDemo: false });
     const nsDemo = resolveStorageNamespace({ id: "demo-sandbox-user", role: "demo", isDemo: true });
     createdNamespaces.push(nsReal, nsDemo);
@@ -69,9 +72,32 @@ describe("Local-First IndexedDB Account Isolation", () => {
     expect(await ensureDemoWorkspaceSeeded(nsDemo, "demo-sandbox-user")).toBe(true);
 
     const dbDemo = await openUserDatabase(nsDemo);
-    const demoDecks = await dbDemo.getAll("decks");
-    expect(demoDecks.length).toBe(1);
-    expect(demoDecks[0].id).toBe("demo-deck-ml");
+    await dbDemo.put("decks", {
+      id: "temp-demo-custom",
+      userId: "demo-sandbox-user",
+      folderId: null,
+      title: "Temporary Custom Demo Deck",
+      description: "",
+      sourceRefIds: [],
+      tags: [],
+      isFavorite: false,
+      isPublic: false,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    });
+    expect((await dbDemo.getAll("decks")).length).toBe(2);
+
+    await expect(resetDemoWorkspace(nsReal, "real-user-1")).rejects.toThrow(
+      StorageAuthorizationError
+    );
+
+    const resetOk = await resetDemoWorkspace(nsDemo, "demo-sandbox-user");
+    expect(resetOk).toBe(true);
+
+    const dbDemoReset = await openUserDatabase(nsDemo);
+    const resetDecks = await dbDemoReset.getAll("decks");
+    expect(resetDecks.length).toBe(1);
+    expect(resetDecks[0].id).toBe("demo-deck-ml");
 
     const dbReal = await openUserDatabase(nsReal);
     expect((await dbReal.getAll("decks")).length).toBe(0);

@@ -2,9 +2,11 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
+import { useSession } from "next-auth/react";
 import { AlertCircle, CheckCircle2, Mail } from "lucide-react";
 
 export default function ForgotPasswordPage() {
+  const { data: session } = useSession();
   const [email, setEmail] = useState("");
   const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState<{
@@ -56,22 +58,29 @@ export default function ForgotPasswordPage() {
           </p>
         </div>
 
-        {status && (
-          <div
-            className={`p-3 rounded-xl border text-xs flex items-start gap-2 ${
-              status.type === "success"
-                ? "bg-emerald-50 border-emerald-200 text-emerald-800"
-                : "bg-amber-50 border-amber-200 text-amber-900"
-            }`}
-          >
-            {status.type === "success" ? (
-              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
-            ) : (
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-            )}
-            <span>{status.message}</span>
+        {session?.user?.isDemo ? (
+          <div className="p-3 rounded-xl border border-amber-200 bg-amber-50 text-xs text-amber-900">
+            Demo Sandbox accounts do not have passwords and cannot request password resets. Sign out
+            first or create a personal account to use password recovery.
           </div>
-        )}
+        ) : (
+          <>
+            {status && (
+              <div
+                className={`p-3 rounded-xl border text-xs flex items-start gap-2 ${
+                  status.type === "success"
+                    ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                    : "bg-amber-50 border-amber-200 text-amber-900"
+                }`}
+              >
+                {status.type === "success" ? (
+                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                )}
+                <span>{status.message}</span>
+              </div>
+            )}
 
         <form onSubmit={handleSubmit} className="flex flex-col gap-3.5">
           <div>
@@ -100,6 +109,8 @@ export default function ForgotPasswordPage() {
             {loading ? "Sending..." : "Send Reset Link"}
           </button>
         </form>
+          </>
+        )}
 
         <div className="pt-2 border-t border-slate-100 text-xs text-slate-500 flex justify-between">
           <Link href="/login" className="text-indigo-600 hover:text-indigo-800 font-medium">

@@ -20,7 +20,10 @@ import {
   updateUserProfile,
   upsertGoogleOAuthUser,
 } from "@/lib/auth/users";
-import { isProtectedPathname } from "@/lib/auth/auth.config";
+import {
+  isGoogleOAuthEnabled,
+  isProtectedPathname,
+} from "@/lib/auth/auth.config";
 import { sendTransactionalEmail } from "@/lib/email/transport";
 
 describe("Authentication, Profiles & Access Control", () => {
@@ -29,6 +32,9 @@ describe("Authentication, Profiles & Access Control", () => {
   const origResend = process.env.RESEND_API_KEY;
   const origSmtp = process.env.SMTP_HOST;
   const origFrom = process.env.EMAIL_FROM;
+  const origEnableGoogle = process.env.ENABLE_GOOGLE_OAUTH;
+  const origGoogleId = process.env.GOOGLE_CLIENT_ID;
+  const origGoogleSecret = process.env.GOOGLE_CLIENT_SECRET;
 
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flashcard-auth-test-"));
@@ -36,6 +42,9 @@ describe("Authentication, Profiles & Access Control", () => {
     delete process.env.RESEND_API_KEY;
     delete process.env.SMTP_HOST;
     delete process.env.EMAIL_FROM;
+    delete process.env.ENABLE_GOOGLE_OAUTH;
+    delete process.env.GOOGLE_CLIENT_ID;
+    delete process.env.GOOGLE_CLIENT_SECRET;
     resetDbClientForTests();
     resetMigrationCacheForTests();
   });
@@ -48,6 +57,12 @@ describe("Authentication, Profiles & Access Control", () => {
     if (origResend !== undefined) process.env.RESEND_API_KEY = origResend;
     if (origSmtp !== undefined) process.env.SMTP_HOST = origSmtp;
     if (origFrom !== undefined) process.env.EMAIL_FROM = origFrom;
+    if (origEnableGoogle !== undefined) process.env.ENABLE_GOOGLE_OAUTH = origEnableGoogle;
+    else delete process.env.ENABLE_GOOGLE_OAUTH;
+    if (origGoogleId !== undefined) process.env.GOOGLE_CLIENT_ID = origGoogleId;
+    else delete process.env.GOOGLE_CLIENT_ID;
+    if (origGoogleSecret !== undefined) process.env.GOOGLE_CLIENT_SECRET = origGoogleSecret;
+    else delete process.env.GOOGLE_CLIENT_SECRET;
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
@@ -108,7 +123,14 @@ describe("Authentication, Profiles & Access Control", () => {
     expect(pwRes.ok).toBe(false);
   });
 
-  it("links Google OAuth accounts and updates profile preferences", async () => {
+  it("keeps Google OAuth disabled unless ENABLE_GOOGLE_OAUTH=true and preserves linking helper", async () => {
+    expect(isGoogleOAuthEnabled()).toBe(false);
+    process.env.GOOGLE_CLIENT_ID = "id";
+    process.env.GOOGLE_CLIENT_SECRET = "secret";
+    expect(isGoogleOAuthEnabled()).toBe(false);
+    process.env.ENABLE_GOOGLE_OAUTH = "true";
+    expect(isGoogleOAuthEnabled()).toBe(true);
+
     const oauthUser = await upsertGoogleOAuthUser({
       providerAccountId: "google-sub-999",
       email: "oauth.user@example.com",

@@ -4,10 +4,23 @@ import type {
   WorkspaceFolder,
   WorkspacePage,
 } from "@/types";
-import { openUserDatabase } from "./indexeddb";
-import { DEMO_NAMESPACE } from "./namespace";
+import { openUserDatabase, resetUserDatabase } from "./indexeddb";
+import { DEMO_NAMESPACE, StorageAuthorizationError } from "./namespace";
 
 const DEMO_SEED_KEY = "demo_seeded_v1";
+
+export async function resetDemoWorkspace(
+  namespace: string,
+  demoUserId: string
+): Promise<boolean> {
+  if (namespace !== DEMO_NAMESPACE) {
+    throw new StorageAuthorizationError(
+      "Only the isolated demo_sandbox namespace can be reset as demo data."
+    );
+  }
+  await resetUserDatabase(namespace);
+  return ensureDemoWorkspaceSeeded(namespace, demoUserId);
+}
 
 export async function ensureDemoWorkspaceSeeded(
   namespace: string,

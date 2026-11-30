@@ -1,5 +1,5 @@
 import type { UserProfile } from "@/types";
-import { isGoogleOAuthConfigured } from "./auth.config";
+import { isGoogleOAuthEnabled } from "./auth.config";
 import { upsertGoogleOAuthUser } from "./users";
 
 export function isGoogleProfileVerified(
@@ -38,7 +38,7 @@ export async function handleGoogleOAuthSignIn(
     return true;
   }
 
-  const isConfigured = deps.isConfigured ?? isGoogleOAuthConfigured;
+  const isConfigured = deps.isConfigured ?? isGoogleOAuthEnabled;
   if (!isConfigured() || !input.user.email || !input.account.providerAccountId) {
     return false;
   }

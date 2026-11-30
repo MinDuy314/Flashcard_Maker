@@ -46,6 +46,13 @@ export async function PATCH(req: Request) {
   const authResult = await requireAuthenticatedUser();
   if (authResult.errorResponse) return authResult.errorResponse;
 
+  if (authResult.user.isDemo) {
+    return NextResponse.json(
+      { error: "Demo sandbox accounts cannot modify server profile or credentials." },
+      { status: 403 }
+    );
+  }
+
   try {
     const body = await req.json();
     const parsed = profilePatchSchema.safeParse(body);

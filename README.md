@@ -82,7 +82,8 @@ Key variables in `web/.env.local`:
 | `BACKEND_URL` | Python local bridge URL (`http://127.0.0.1:8000`) | For Python ingestion/Qwen |
 | `BACKEND_API_SECRET` | Shared server-to-server Bearer secret (never exposed to browser) | Recommended |
 | `OLLAMA_BASE_URL` | Local Ollama endpoint (`http://127.0.0.1:11434`) | Optional |
-| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Real Google OAuth 2.0 credentials | Optional |
+| `ENABLE_GOOGLE_OAUTH` | Deferred for initial launch (`false` default; set `true` with Google client keys to enable) | Optional |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Real Google OAuth 2.0 credentials (only used when `ENABLE_GOOGLE_OAUTH=true`) | Optional |
 | `EMAIL_FROM` + (`RESEND_API_KEY` or `SMTP_*`) | Password reset & 30-day retention reminder emails | Optional |
 | `ENABLE_DEMO_MODE` | Enables isolated Demo Sandbox login (`true`/`false`) | Optional |
 | `TRUST_PROXY_HEADERS` | Set `true` ONLY behind a trusted proxy stripping `X-Forwarded-For`/`X-Real-IP` (`false` default) | Optional |
@@ -108,14 +109,16 @@ cd web && npm run dev
 ## 4. Authentication, Demo Account & Local Persistence Boundaries
 
 ### 4.1 Authentication vs. Local-Only Learning Data
-- **Server-side Auth (`Auth.js v5` + `LibSQL/SQLite`)**: Stores user accounts, scrypt-salted password hashes (`crypto.scrypt` + `timingSafeEqual`), Google OAuth links, single-use SHA-256 password-reset tokens, retention deadline records, and explicitly published public decks.
+- **Initial Launch Authentication**: Supports **Email/Password** registration and sign-in, **One-Click Demo Sandbox**, and email-based **Password Reset** (when `RESEND_API_KEY` or `SMTP_HOST` is configured). Google OAuth is **deferred** for initial release (`ENABLE_GOOGLE_OAUTH=false`) while keeping its `email_verified === true` implementation isolated for future activation.
+- **Server-side Auth (`Auth.js v5` + `LibSQL/SQLite`)**: Stores user accounts, scrypt-salted password hashes (`crypto.scrypt` + `timingSafeEqual`), conditional Google OAuth links, single-use SHA-256 password-reset tokens, retention deadline records, and explicitly published public decks.
 - **Browser-side Learning Data (`IndexedDB`)**: Each user's personal folders, notes, summaries, source references, temporary extractions, decks, flashcards, FSRS scheduling state, study sessions, and review logs are stored **locally in browser IndexedDB** under an isolated database (`flashcard_platform__user_<id>`).
 - **Cross-Device Behavior (No Automatic Cloud Sync)**: Signing into the same account on a different browser or device authenticates your profile identity, **but does not synchronize personal notes, decks, or review history automatically**. Use **Backup -> Download Full Backup ZIP** and **Restore from Backup ZIP** to move data between devices.
 
 ### 4.2 Safe Demo Sandbox Setup
 - Click **One-Click Demo Sandbox Login (Isolated Data)** on `/login`.
 - Authenticates into a dedicated sandbox user (`demo@local.flashcard-platform.test`, `role: "demo"`) with no hardcoded password in frontend code.
-- Demo data lives exclusively inside `flashcard_platform__demo_sandbox` in IndexedDB and cannot publish to the Community Library or read real users' databases.
+- Demo data lives exclusively inside `flashcard_platform__demo_sandbox` in IndexedDB and cannot publish to the Community Library, post comments, submit moderation reports, modify server credentials/profile, use password reset, or read real users' databases.
+- Click **Reset Demo Data** in the top Demo Sandbox banner (or in `/settings`) at any time to restore the demo workspace to its known initial sample state.
 - To disable demo mode in production, set `ENABLE_DEMO_MODE=false`.
 
 ---

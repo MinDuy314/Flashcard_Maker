@@ -8,13 +8,15 @@ import {
   resetUserDatabase,
   type StorageEstimateInfo,
 } from "@/lib/storage/indexeddb";
-import { resolveStorageNamespace } from "@/lib/storage/namespace";
+import { resetDemoWorkspace } from "@/lib/storage/demoSeeder";
+import { DEMO_NAMESPACE, resolveStorageNamespace } from "@/lib/storage/namespace";
 import {
   AlertCircle,
   CheckCircle2,
   Cpu,
   HardDrive,
   KeyRound,
+  RotateCcw,
   Save,
   Trash2,
   User,
@@ -165,6 +167,22 @@ export default function SettingsPage() {
     });
   };
 
+  const handleResetDemo = async () => {
+    if (!session?.user?.id || !session.user.isDemo) return;
+    const confirmed = window.confirm(
+      "Reset the Demo Sandbox database back to its initial sample notes, deck, and flashcards?"
+    );
+    if (!confirmed) return;
+
+    await resetDemoWorkspace(DEMO_NAMESPACE, session.user.id);
+    const est = await getStorageQuotaEstimate();
+    setStorageInfo(est);
+    setMessage({
+      type: "success",
+      text: "Reset Demo Sandbox workspace back to initial sample state.",
+    });
+  };
+
   if (loading) {
     return (
       <div className="max-w-4xl mx-auto px-4 py-10 text-sm text-slate-500">
@@ -181,6 +199,14 @@ export default function SettingsPage() {
           Manage your identity profile, local-only AI preferences, and browser storage boundaries.
         </p>
       </div>
+
+      {session?.user?.isDemo && (
+        <div className="p-3.5 rounded-xl border border-amber-200 bg-amber-50 text-xs text-amber-900">
+          <strong>Demo Sandbox Mode:</strong> Server profile/credential edits, password resets, and
+          community moderation are disabled. Local demo workspace data is isolated inside{" "}
+          <code>demo_sandbox</code> and can be reset below.
+        </div>
+      )}
 
       {message && (
         <div
@@ -310,17 +336,17 @@ export default function SettingsPage() {
         <div className="flex justify-end">
           <button
             type="submit"
-            disabled={saving}
+            disabled={saving || Boolean(session?.user?.isDemo)}
             className="px-4 py-2 rounded-xl text-xs font-medium bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50 flex items-center gap-1.5"
           >
             <Save className="w-3.5 h-3.5" />
-            Save Preferences
+            {session?.user?.isDemo ? "Demo Profile Read-Only" : "Save Preferences"}
           </button>
         </div>
       </form>
 
       {/* Password Security */}
-      {profile?.role !== "demo" && (
+      {profile?.role !== "demo" && !session?.user?.isDemo && (
         <form
           onSubmit={handleChangePassword}
           className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 flex flex-col gap-4"
@@ -412,19 +438,31 @@ export default function SettingsPage() {
           </div>
         </div>
 
-        <div className="flex items-center justify-between pt-2">
-          <p className="text-xs text-slate-500">
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+          <p className="text-xs text-slate-500 max-w-xl">
             All personal folders, notes, flashcards, and FSRS review history are isolated to this
             account&apos;s IndexedDB database on this browser.
           </p>
-          <button
-            type="button"
-            onClick={handleClearLocalData}
-            className="shrink-0 ml-4 px-3 py-2 rounded-xl text-xs font-medium text-red-600 border border-red-200 hover:bg-red-50 flex items-center gap-1.5"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-            Erase Local Store
-          </button>
+          <div className="flex items-center gap-2">
+            {session?.user?.isDemo && (
+              <button
+                type="button"
+                onClick={handleResetDemo}
+                className="px-3 py-2 rounded-xl text-xs font-medium text-amber-800 border border-amber-300 bg-amber-50 hover:bg-amber-100 flex items-center gap-1.5"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Reset Demo Data
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleClearLocalData}
+              className="px-3 py-2 rounded-xl text-xs font-medium text-red-600 border border-red-200 hover:bg-red-50 flex items-center gap-1.5"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              Erase Local Store
+            </button>
+          </div>
         </div>
       </div>
     </div>

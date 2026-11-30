@@ -26,6 +26,17 @@ export function isGoogleOAuthConfigured(): boolean {
   );
 }
 
+/**
+ * Google OAuth is deferred from the initial launch. It stays disabled unless
+ * BOTH `ENABLE_GOOGLE_OAUTH=true` and valid client credentials are configured.
+ */
+export function isGoogleOAuthEnabled(): boolean {
+  return (
+    process.env.ENABLE_GOOGLE_OAUTH?.trim() === "true" &&
+    isGoogleOAuthConfigured()
+  );
+}
+
 export function isDemoModeEnabled(): boolean {
   return process.env.ENABLE_DEMO_MODE !== "false";
 }
@@ -40,7 +51,7 @@ export const authConfig = {
     signIn: "/login",
   },
   providers: [
-    ...(isGoogleOAuthConfigured()
+    ...(isGoogleOAuthEnabled()
       ? [
           Google({
             clientId: process.env.GOOGLE_CLIENT_ID!.trim(),

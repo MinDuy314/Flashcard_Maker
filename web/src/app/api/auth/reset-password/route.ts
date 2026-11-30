@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { getCurrentSessionUser } from "@/lib/auth/session";
 import { validatePasswordStrength } from "@/lib/auth/password";
 import { consumePasswordResetToken } from "@/lib/auth/users";
 import { requireSameOrigin } from "@/lib/security/csrf";
@@ -13,6 +14,14 @@ const resetSchema = z.object({
 export async function POST(req: Request) {
   const csrfError = requireSameOrigin(req);
   if (csrfError) return csrfError;
+
+  const sessionUser = await getCurrentSessionUser();
+  if (sessionUser?.isDemo) {
+    return NextResponse.json(
+      { error: "Demo sandbox sessions cannot access password reset functionality." },
+      { status: 403 }
+    );
+  }
 
   const clientKey = getRateLimitClientKey(req);
   const rl = checkRateLimit(`reset:${clientKey}`, 10, 15 * 60 * 1000);

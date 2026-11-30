@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { createPasswordResetToken } from "@/lib/auth/users";
+import { getCurrentSessionUser } from "@/lib/auth/session";
+import { createPasswordResetToken, DEMO_EMAIL } from "@/lib/auth/users";
 import { buildPasswordResetEmail } from "@/lib/email/templates";
 import { requireSameOrigin } from "@/lib/security/csrf";
 import { checkRateLimit } from "@/lib/security/rateLimit";
@@ -17,6 +18,14 @@ export async function POST(req: Request) {
   const csrfError = requireSameOrigin(req);
   if (csrfError) return csrfError;
 
+  const sessionUser = await getCurrentSessionUser();
+  if (sessionUser?.isDemo) {
+    return NextResponse.json(
+      { error: "Demo sandbox sessions cannot access password reset functionality." },
+      { status: 403 }
+    );
+  }
+
   try {
     const body = await req.json();
     const parsed = forgotSchema.safeParse(body);
@@ -24,6 +33,13 @@ export async function POST(req: Request) {
       return NextResponse.json(
         { error: parsed.error.issues[0]?.message || "Invalid email." },
         { status: 400 }
+      );
+    }
+
+    if (parsed.data.email.toLowerCase() === DEMO_EMAIL) {
+      return NextResponse.json(
+        { error: "Demo sandbox accounts do not support password resets." },
+        { status: 403 }
       );
     }
 

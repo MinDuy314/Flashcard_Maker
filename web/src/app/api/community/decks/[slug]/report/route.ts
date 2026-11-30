@@ -23,6 +23,13 @@ export async function POST(
   const auth = await requireAuthenticatedUser();
   if (auth.errorResponse) return auth.errorResponse;
 
+  if (auth.user.isDemo) {
+    return NextResponse.json(
+      { error: "Demo sandbox accounts cannot submit moderation reports." },
+      { status: 403 }
+    );
+  }
+
   const rl = checkRateLimit(`report:${auth.user.id}`, 10, 60 * 60 * 1000);
   if (!rl.allowed) {
     return NextResponse.json(

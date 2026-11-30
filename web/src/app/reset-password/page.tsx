@@ -3,9 +3,11 @@
 import React, { Suspense, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
+import { useSession } from "next-auth/react";
 import { AlertCircle, CheckCircle2, Lock } from "lucide-react";
 
 function ResetPasswordForm() {
+  const { data: session } = useSession();
   const searchParams = useSearchParams();
   const initialToken = searchParams.get("token") || "";
 
@@ -56,22 +58,28 @@ function ResetPasswordForm() {
           </p>
         </div>
 
-        {status && (
-          <div
-            className={`p-3 rounded-xl border text-xs flex items-start gap-2 ${
-              status.type === "success"
-                ? "bg-emerald-50 border-emerald-200 text-emerald-800"
-                : "bg-red-50 border-red-200 text-red-700"
-            }`}
-          >
-            {status.type === "success" ? (
-              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
-            ) : (
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-            )}
-            <span>{status.message}</span>
+        {session?.user?.isDemo ? (
+          <div className="p-3 rounded-xl border border-amber-200 bg-amber-50 text-xs text-amber-900">
+            Demo Sandbox sessions cannot reset passwords. Sign out of Demo mode first.
           </div>
-        )}
+        ) : (
+          <>
+            {status && (
+              <div
+                className={`p-3 rounded-xl border text-xs flex items-start gap-2 ${
+                  status.type === "success"
+                    ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                    : "bg-red-50 border-red-200 text-red-700"
+                }`}
+              >
+                {status.type === "success" ? (
+                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                )}
+                <span>{status.message}</span>
+              </div>
+            )}
 
         <form onSubmit={handleSubmit} className="flex flex-col gap-3.5">
           {!initialToken && (
@@ -118,6 +126,8 @@ function ResetPasswordForm() {
             {loading ? "Updating..." : "Update Password"}
           </button>
         </form>
+          </>
+        )}
 
         <div className="pt-2 border-t border-slate-100 text-xs">
           <Link href="/login" className="text-indigo-600 hover:text-indigo-800 font-medium">

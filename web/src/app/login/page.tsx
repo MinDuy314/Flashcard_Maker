@@ -153,43 +153,42 @@ function LoginForm() {
           </button>
         </form>
 
-        <div className="relative flex items-center py-1">
-          <div className="flex-grow border-t border-slate-200" />
-          <span className="shrink mx-3 text-[11px] uppercase tracking-wider text-slate-400">
-            or
-          </span>
-          <div className="flex-grow border-t border-slate-200" />
-        </div>
-
-        <div className="flex flex-col gap-2.5">
-          {capabilities.googleOAuthEnabled ? (
-            <button
-              type="button"
-              onClick={handleGoogleLogin}
-              disabled={loading}
-              className="w-full py-2.5 px-4 rounded-xl text-xs font-medium border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 transition-colors"
-            >
-              Continue with Google
-            </button>
-          ) : (
-            <div className="p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-[11px] text-slate-500">
-              Google OAuth is not configured on this server (set <code>GOOGLE_CLIENT_ID</code> and{" "}
-              <code>GOOGLE_CLIENT_SECRET</code> to enable).
+        {(capabilities.googleOAuthEnabled || capabilities.demoEnabled) && (
+          <>
+            <div className="relative flex items-center py-1">
+              <div className="flex-grow border-t border-slate-200" />
+              <span className="shrink mx-3 text-[11px] uppercase tracking-wider text-slate-400">
+                or
+              </span>
+              <div className="flex-grow border-t border-slate-200" />
             </div>
-          )}
 
-          {capabilities.demoEnabled && (
-            <button
-              type="button"
-              onClick={handleDemoLogin}
-              disabled={loading}
-              className="w-full py-2.5 px-4 rounded-xl text-xs font-medium border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 transition-colors flex items-center justify-center gap-2"
-            >
-              <FlaskConical className="w-4 h-4 text-amber-700" />
-              One-Click Demo Sandbox Login (Isolated Data)
-            </button>
-          )}
-        </div>
+            <div className="flex flex-col gap-2.5">
+              {capabilities.googleOAuthEnabled && (
+                <button
+                  type="button"
+                  onClick={handleGoogleLogin}
+                  disabled={loading}
+                  className="w-full py-2.5 px-4 rounded-xl text-xs font-medium border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 transition-colors"
+                >
+                  Continue with Google
+                </button>
+              )}
+
+              {capabilities.demoEnabled && (
+                <button
+                  type="button"
+                  onClick={handleDemoLogin}
+                  disabled={loading}
+                  className="w-full py-2.5 px-4 rounded-xl text-xs font-medium border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 transition-colors flex items-center justify-center gap-2"
+                >
+                  <FlaskConical className="w-4 h-4 text-amber-700" />
+                  One-Click Demo Sandbox Login (Isolated Data)
+                </button>
+              )}
+            </div>
+          </>
+        )}
 
         <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
           <span>New here?</span>
