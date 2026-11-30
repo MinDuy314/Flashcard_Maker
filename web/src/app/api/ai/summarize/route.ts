@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireAuthenticatedUser } from "@/lib/auth/session";
 import { generateSummaryLocal } from "@/lib/ai/generation";
 import { LocalAIUnavailableError } from "@/lib/ai/localClient";
+import { requireSameOrigin } from "@/lib/security/csrf";
 
 export const maxDuration = 60;
 
@@ -15,6 +16,9 @@ const summarizeSchema = z.object({
 });
 
 export async function POST(req: Request) {
+  const csrfError = requireSameOrigin(req);
+  if (csrfError) return csrfError;
+
   const auth = await requireAuthenticatedUser();
   if (auth.errorResponse) return auth.errorResponse;
 

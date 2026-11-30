@@ -4,6 +4,7 @@ import { z } from "zod";
 import { requireAuthenticatedUser } from "@/lib/auth/session";
 import { getDbClient } from "@/lib/db/client";
 import { ensureDatabaseMigrated } from "@/lib/db/migrations";
+import { requireSameOrigin } from "@/lib/security/csrf";
 
 const syncSchema = z.object({
   itemId: z.string().min(1),
@@ -28,6 +29,9 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
+  const csrfError = requireSameOrigin(req);
+  if (csrfError) return csrfError;
+
   const auth = await requireAuthenticatedUser();
   if (auth.errorResponse) return auth.errorResponse;
 

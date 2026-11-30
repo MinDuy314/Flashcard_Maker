@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAuthenticatedUser } from "@/lib/auth/session";
+import { requireSameOrigin } from "@/lib/security/csrf";
 import { validatePasswordStrength } from "@/lib/auth/password";
 import {
   changeUserPassword,
@@ -39,6 +40,9 @@ export async function GET() {
 }
 
 export async function PATCH(req: Request) {
+  const csrfError = requireSameOrigin(req);
+  if (csrfError) return csrfError;
+
   const authResult = await requireAuthenticatedUser();
   if (authResult.errorResponse) return authResult.errorResponse;
 

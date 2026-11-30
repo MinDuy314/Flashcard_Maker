@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAuthenticatedUser } from "@/lib/auth/session";
 import { extractYouTubeVideoId } from "@/lib/ingestion/validation";
+import { requireSameOrigin } from "@/lib/security/csrf";
 
 export const maxDuration = 60;
 
@@ -11,6 +12,9 @@ const youtubeSchema = z.object({
 });
 
 export async function POST(req: Request) {
+  const csrfError = requireSameOrigin(req);
+  if (csrfError) return csrfError;
+
   const auth = await requireAuthenticatedUser();
   if (auth.errorResponse) return auth.errorResponse;
 

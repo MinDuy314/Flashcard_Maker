@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createPasswordResetToken } from "@/lib/auth/users";
+import { buildPasswordResetEmail } from "@/lib/email/templates";
+import { requireSameOrigin } from "@/lib/security/csrf";
 import { checkRateLimit } from "@/lib/security/rateLimit";
 import {
   getEmailTransportStatus,
@@ -12,6 +14,9 @@ const forgotSchema = z.object({
 });
 
 export async function POST(req: Request) {
+  const csrfError = requireSameOrigin(req);
+  if (csrfError) return csrfError;
+
   try {
     const body = await req.json();
     const parsed = forgotSchema.safeParse(body);
@@ -64,11 +69,10 @@ export async function POST(req: Request) {
       "http://localhost:3000";
     const resetUrl = `${origin.replace(/\/+$/, "")}/reset-password?token=${encodeURIComponent(tokenResult.rawToken)}`;
 
+    const resetEmail = buildPasswordResetEmail({ resetUrl });
     const delivery = await sendTransactionalEmail({
       to: tokenResult.user.email,
-      subject: "Reset your Flashcard Learning Platform password",
-      text: `You requested a password reset. Open this link within 1 hour to set a new password:\n\n${resetUrl}\n\nIf you did not request this, you can safely ignore this email.`,
-      html: `<p>You requested a password reset.</p><p><a href="${resetUrl}">Reset your password</a> (valid for 1 hour).</p><p>If you did not request this, you can safely ignore this email.</p>`,
+      ...resetEmail,
     });
 
     if (!delivery.delivered) {

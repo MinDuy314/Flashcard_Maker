@@ -1,6 +1,27 @@
 import { NextResponse } from "next/server";
+import { z } from "zod";
+import { getCurrentSessionUser } from "@/lib/auth/session";
+import { requireSameOrigin } from "@/lib/security/csrf";
+import { checkRateLimit, getRateLimitClientKey } from "@/lib/security/rateLimit";
 
 export const maxDuration = 60;
+const MAX_EXTRACT_BODY_BYTES = 64 * 1024; // 64 KB
+const MAX_EXTRACT_TEXT_CHARS = 12_000;
+const MAX_ANON_AI_TEXT_CHARS = 4_000;
+
+const extractBodySchema = z.object({
+  text: z
+    .string()
+    .trim()
+    .min(1, "Text content is required.")
+    .max(
+      MAX_EXTRACT_TEXT_CHARS,
+      `Text exceeds the ${MAX_EXTRACT_TEXT_CHARS.toLocaleString()} character Quick Studio limit.`
+    ),
+  adapter: z.string().trim().max(120).optional(),
+  mode: z.enum(["local", "ollama", "heuristic", "cloud"]).default("local"),
+  model: z.string().trim().max(120).optional(),
+});
 
 export interface Flashcard {
   id?: string;
@@ -114,18 +135,53 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
+  const csrfError = requireSameOrigin(req);
+  if (csrfError) return csrfError;
+
   try {
-    const body = await req.json();
+    const contentLengthHeader = req.headers.get("content-length");
+    if (contentLengthHeader) {
+      const declaredBytes = Number.parseInt(contentLengthHeader, 10);
+      if (Number.isFinite(declaredBytes) && declaredBytes > MAX_EXTRACT_BODY_BYTES) {
+        return NextResponse.json(
+          { error: "Request payload exceeds the 64 KB Quick Studio limit." },
+          { status: 413 }
+        );
+      }
+    }
+
+    const rawText = await req.text();
+    if (Buffer.byteLength(rawText, "utf8") > MAX_EXTRACT_BODY_BYTES) {
+      return NextResponse.json(
+        { error: "Request payload exceeds the 64 KB Quick Studio limit." },
+        { status: 413 }
+      );
+    }
+
+    let rawJson: unknown;
+    try {
+      rawJson = JSON.parse(rawText);
+    } catch {
+      return NextResponse.json(
+        { error: "Invalid JSON request body." },
+        { status: 400 }
+      );
+    }
+
+    const parsed = extractBodySchema.safeParse(rawJson);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message || "Invalid extraction request." },
+        { status: 400 }
+      );
+    }
+
     const {
       text,
       adapter,
-      mode = "local", // "local" | "ollama" | "heuristic"
+      mode,
       model = process.env.OLLAMA_DEFAULT_MODEL || "qwen2.5:3b",
-    } = body;
-
-    if (!text || typeof text !== "string" || text.trim().length === 0) {
-      return NextResponse.json({ error: "Text content is required." }, { status: 400 });
-    }
+    } = parsed.data;
 
     if (mode === "cloud") {
       return NextResponse.json(
@@ -135,6 +191,75 @@ export async function POST(req: Request) {
         },
         { status: 400 }
       );
+    }
+
+    const sessionUser = await getCurrentSessionUser();
+    if (sessionUser) {
+      const rl = checkRateLimit(
+        `extract:user:${sessionUser.id}`,
+        25,
+        10 * 60 * 1000
+      );
+      if (!rl.allowed) {
+        return NextResponse.json(
+          { error: `Rate limit reached. Retry in ${rl.retryAfterSec}s.` },
+          { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
+        );
+      }
+    } else {
+      const clientKey = getRateLimitClientKey(req);
+      if (mode === "heuristic") {
+        const rl = checkRateLimit(
+          `extract:anon:heuristic:${clientKey}`,
+          20,
+          15 * 60 * 1000
+        );
+        if (!rl.allowed) {
+          return NextResponse.json(
+            {
+              error: `Quick Studio rate limit reached. Sign in or retry in ${rl.retryAfterSec}s.`,
+            },
+            { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
+          );
+        }
+      } else {
+        if (text.length > MAX_ANON_AI_TEXT_CHARS) {
+          return NextResponse.json(
+            {
+              error: `Unauthenticated Quick Studio AI extraction is limited to ${MAX_ANON_AI_TEXT_CHARS.toLocaleString()} characters. Sign in for larger documents or switch to Heuristic mode.`,
+            },
+            { status: 400 }
+          );
+        }
+
+        const clientRl = checkRateLimit(
+          `extract:anon:ai:${clientKey}`,
+          5,
+          15 * 60 * 1000
+        );
+        if (!clientRl.allowed) {
+          return NextResponse.json(
+            {
+              error: `Quick Studio local AI limit reached. Sign in for higher limits, switch to Heuristic mode, or retry in ${clientRl.retryAfterSec}s.`,
+            },
+            { status: 429, headers: { "Retry-After": String(clientRl.retryAfterSec) } }
+          );
+        }
+
+        const globalAnonRl = checkRateLimit(
+          "extract:anon:ai:global",
+          15,
+          15 * 60 * 1000
+        );
+        if (!globalAnonRl.allowed) {
+          return NextResponse.json(
+            {
+              error: `Local Quick Studio AI is currently busy. Sign in or switch to Heuristic mode, or retry in ${globalAnonRl.retryAfterSec}s.`,
+            },
+            { status: 429, headers: { "Retry-After": String(globalAnonRl.retryAfterSec) } }
+          );
+        }
+      }
     }
 
     // Mode 1: Fast Heuristic (Non-AI)
@@ -147,11 +272,14 @@ export async function POST(req: Request) {
       });
     }
 
+    const aiTimeoutMs = sessionUser
+      ? Number(process.env.BACKEND_TIMEOUT_MS || 55000)
+      : Math.min(Number(process.env.BACKEND_TIMEOUT_MS || 55000), 15000);
+
     // Mode 2: Local Python Bridge (api_server.py running DocExtract.py)
     if (mode === "local") {
       const backendUrl = (process.env.BACKEND_URL || "http://127.0.0.1:8000").replace(/\/+$/, "");
       const backendSecret = process.env.BACKEND_API_SECRET || "";
-      const timeoutMs = Number(process.env.BACKEND_TIMEOUT_MS || 55000);
 
       try {
         const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -163,7 +291,7 @@ export async function POST(req: Request) {
           method: "POST",
           headers,
           body: JSON.stringify({ text, ...(adapter ? { adapter } : {}) }),
-          signal: AbortSignal.timeout(timeoutMs),
+          signal: AbortSignal.timeout(aiTimeoutMs),
         });
 
         if (localRes.status === 401) {
@@ -195,6 +323,7 @@ export async function POST(req: Request) {
     if (mode === "ollama" || mode === "local") {
       const ollamaBase = (process.env.OLLAMA_BASE_URL || "http://127.0.0.1:11434").replace(/\/+$/, "");
       const targetModel = model || "qwen2.5:3b";
+      const ollamaTimeoutMs = sessionUser ? 30000 : 15000;
 
       try {
         const ollamaRes = await fetch(`${ollamaBase}/api/chat`, {
@@ -209,7 +338,7 @@ export async function POST(req: Request) {
             ],
             options: { temperature: 0.2 },
           }),
-          signal: AbortSignal.timeout(30000),
+          signal: AbortSignal.timeout(ollamaTimeoutMs),
         });
 
         if (ollamaRes.ok) {
@@ -236,7 +365,7 @@ export async function POST(req: Request) {
             prompt: `${SYSTEM_PROMPT}\n\nDocument text:\n"""\n${text}\n"""`,
             options: { temperature: 0.2 },
           }),
-          signal: AbortSignal.timeout(30000),
+          signal: AbortSignal.timeout(ollamaTimeoutMs),
         });
 
         if (genRes.ok) {

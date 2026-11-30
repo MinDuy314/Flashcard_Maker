@@ -3,7 +3,9 @@ import { z } from "zod";
 import { requireAuthenticatedUser } from "@/lib/auth/session";
 import { getDbClient } from "@/lib/db/client";
 import { ensureDatabaseMigrated } from "@/lib/db/migrations";
+import { buildRetentionReminderEmail } from "@/lib/email/templates";
 import { sendTransactionalEmail } from "@/lib/email/transport";
+import { requireSameOrigin } from "@/lib/security/csrf";
 
 const remindSchema = z.object({
   itemId: z.string().min(1),
@@ -13,6 +15,9 @@ const remindSchema = z.object({
 });
 
 export async function POST(req: Request) {
+  const csrfError = requireSameOrigin(req);
+  if (csrfError) return csrfError;
+
   const auth = await requireAuthenticatedUser();
   if (auth.errorResponse) return auth.errorResponse;
 
@@ -36,20 +41,31 @@ export async function POST(req: Request) {
     const origin = process.env.AUTH_URL?.trim() || new URL(req.url).origin;
     const backupUrl = `${origin.replace(/\/+$/, "")}/backup`;
 
+    const initialEmail = buildRetentionReminderEmail({
+      itemTitle: parsed.data.itemTitle,
+      reconfirmDueAt: parsed.data.reconfirmDueAt,
+      graceEndsAt: parsed.data.graceEndsAt,
+      backupUrl,
+      isRetry: false,
+    });
+
     // Retry once on transient failure
     let delivery = await sendTransactionalEmail({
       to: auth.user.email,
-      subject: `Action required: Reconfirm protected source "${parsed.data.itemTitle}"`,
-      text: `Your protected source "${parsed.data.itemTitle}" reached its 30-day reconfirmation date (${parsed.data.reconfirmDueAt}). Reconfirm by ${parsed.data.graceEndsAt} (7-day grace period) at ${backupUrl}, or it will be archived into a downloadable ZIP and removed from active in-app storage.`,
-      html: `<p>Your protected source <strong>${parsed.data.itemTitle}</strong> reached its 30-day reconfirmation date.</p><p>Please <a href="${backupUrl}">reconfirm protection</a> before <strong>${parsed.data.graceEndsAt}</strong> (7-day grace period), otherwise it will be archived into a downloadable ZIP and deactivated inside the app.</p>`,
+      ...initialEmail,
     });
 
     if (!delivery.delivered && delivery.provider !== "none") {
+      const retryEmail = buildRetentionReminderEmail({
+        itemTitle: parsed.data.itemTitle,
+        reconfirmDueAt: parsed.data.reconfirmDueAt,
+        graceEndsAt: parsed.data.graceEndsAt,
+        backupUrl,
+        isRetry: true,
+      });
       delivery = await sendTransactionalEmail({
         to: auth.user.email,
-        subject: `Action required: Reconfirm protected source "${parsed.data.itemTitle}"`,
-        text: `Please reconfirm protection for "${parsed.data.itemTitle}" before ${parsed.data.graceEndsAt} at ${backupUrl}.`,
-        html: `<p>Please <a href="${backupUrl}">reconfirm protection</a> for <strong>${parsed.data.itemTitle}</strong> before ${parsed.data.graceEndsAt}.</p>`,
+        ...retryEmail,
       });
     }
 

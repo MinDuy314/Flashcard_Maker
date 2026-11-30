@@ -85,6 +85,9 @@ Key variables in `web/.env.local`:
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Real Google OAuth 2.0 credentials | Optional |
 | `EMAIL_FROM` + (`RESEND_API_KEY` or `SMTP_*`) | Password reset & 30-day retention reminder emails | Optional |
 | `ENABLE_DEMO_MODE` | Enables isolated Demo Sandbox login (`true`/`false`) | Optional |
+| `TRUST_PROXY_HEADERS` | Set `true` ONLY behind a trusted proxy stripping `X-Forwarded-For`/`X-Real-IP` (`false` default) | Optional |
+
+*(Note: Rate limiting uses process-local in-memory buckets (`Map`). Keep `TRUST_PROXY_HEADERS=false` when running locally or exposed directly so callers cannot bypass limits via spoofed `X-Forwarded-For` headers; multi-instance serverless deployments require replacing the in-memory store with Redis or LibSQL.)*
 
 ### 3.4 Start the Application
 Run both Python ingestion/Qwen bridge and Next.js web app:

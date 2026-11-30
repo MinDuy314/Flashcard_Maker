@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { validatePasswordStrength } from "@/lib/auth/password";
 import { createUserWithPassword } from "@/lib/auth/users";
-import { checkRateLimit } from "@/lib/security/rateLimit";
+import { requireSameOrigin } from "@/lib/security/csrf";
+import { checkRateLimit, getRateLimitClientKey } from "@/lib/security/rateLimit";
 
 const registerSchema = z.object({
   email: z.string().trim().email("Please enter a valid email address."),
@@ -15,9 +16,11 @@ const registerSchema = z.object({
 });
 
 export async function POST(req: Request) {
-  const clientIp =
-    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
-  const rl = checkRateLimit(`register:${clientIp}`, 10, 15 * 60 * 1000);
+  const csrfError = requireSameOrigin(req);
+  if (csrfError) return csrfError;
+
+  const clientKey = getRateLimitClientKey(req);
+  const rl = checkRateLimit(`register:${clientKey}`, 10, 15 * 60 * 1000);
   if (!rl.allowed) {
     return NextResponse.json(
       { error: `Too many registration attempts. Retry in ${rl.retryAfterSec}s.` },

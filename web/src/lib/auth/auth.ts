@@ -4,12 +4,11 @@ import { z } from "zod";
 import {
   authConfig,
   isDemoModeEnabled,
-  isGoogleOAuthConfigured,
 } from "./auth.config";
+import { handleGoogleOAuthSignIn } from "./oauth";
 import {
   authenticateWithPassword,
   getOrCreateDemoUser,
-  upsertGoogleOAuthUser,
 } from "./users";
 
 const credentialsSchema = z.object({
@@ -72,24 +71,11 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   callbacks: {
     ...authConfig.callbacks,
     async signIn({ user, account, profile }) {
-      if (account?.provider === "google") {
-        if (!isGoogleOAuthConfigured() || !user.email) {
-          return false;
-        }
-        if (profile && "email_verified" in profile && profile.email_verified === false) {
-          return false;
-        }
-        const linked = await upsertGoogleOAuthUser({
-          providerAccountId: account.providerAccountId,
-          email: user.email,
-          name: user.name ?? (profile?.name as string | undefined),
-          avatarUrl: user.image ?? null,
-        });
-        user.id = linked.id;
-        user.role = linked.role;
-        user.isDemo = false;
-      }
-      return true;
+      return handleGoogleOAuthSignIn({
+        user,
+        account,
+        profile: profile as Record<string, unknown> | null | undefined,
+      });
     },
   },
 });

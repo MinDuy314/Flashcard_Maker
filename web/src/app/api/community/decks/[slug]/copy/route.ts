@@ -1,11 +1,15 @@
 import { NextResponse } from "next/server";
 import { requireAuthenticatedUser } from "@/lib/auth/session";
+import { requireSameOrigin } from "@/lib/security/csrf";
 import { incrementPublicDeckCopy } from "@/lib/community/repository";
 
 export async function POST(
-  _req: Request,
+  req: Request,
   context: { params: Promise<{ slug: string }> }
 ) {
+  const csrfError = requireSameOrigin(req);
+  if (csrfError) return csrfError;
+
   const auth = await requireAuthenticatedUser();
   if (auth.errorResponse) return auth.errorResponse;
 
