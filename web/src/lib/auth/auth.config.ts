@@ -5,6 +5,7 @@ import type { UserRole } from "@/types";
 export const PROTECTED_ROUTE_PREFIXES = [
   "/workspace",
   "/ingest",
+  "/generate",
   "/study",
   "/analytics",
   "/backup",

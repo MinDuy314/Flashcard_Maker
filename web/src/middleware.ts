@@ -7,6 +7,7 @@ export const config = {
   matcher: [
     "/workspace/:path*",
     "/ingest/:path*",
+    "/generate/:path*",
     "/study/:path*",
     "/analytics/:path*",
     "/backup/:path*",
