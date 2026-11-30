@@ -76,6 +76,9 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         if (!isGoogleOAuthConfigured() || !user.email) {
           return false;
         }
+        if (profile && "email_verified" in profile && profile.email_verified === false) {
+          return false;
+        }
         const linked = await upsertGoogleOAuthUser({
           providerAccountId: account.providerAccountId,
           email: user.email,

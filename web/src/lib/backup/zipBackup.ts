@@ -242,13 +242,32 @@ export async function validateAndRestoreBackupZip(
     false
   );
 
-  // Basic structural validation on every record (prevent corrupting DB)
+  // Structural validation on every record before touching IndexedDB
+  for (const f of folders) {
+    if (!f.id || !f.name) throw new Error("Invalid folder entry in backup.");
+  }
+  for (const p of pages) {
+    if (!p.id || !p.title) throw new Error("Invalid page entry in backup.");
+  }
+  for (const s of sources) {
+    if (!s.id || !s.title || !s.sourceType) {
+      throw new Error("Invalid source reference entry in backup.");
+    }
+  }
   for (const d of decks) {
     if (!d.id || !d.title) throw new Error("Invalid deck entry in backup.");
   }
   for (const c of cards) {
     if (!c.id || !c.deckId || !c.front || !c.back) {
       throw new Error("Invalid flashcard entry in backup.");
+    }
+  }
+  for (const ss of studySessions) {
+    if (!ss.id || !ss.startedAt) throw new Error("Invalid study session entry in backup.");
+  }
+  for (const rl of reviewLogs) {
+    if (!rl.id || !rl.cardId || !rl.reviewedAt) {
+      throw new Error("Invalid review log entry in backup.");
     }
   }
 

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { validatePasswordStrength } from "@/lib/auth/password";
 import { consumePasswordResetToken } from "@/lib/auth/users";
+import { checkRateLimit } from "@/lib/security/rateLimit";
 
 const resetSchema = z.object({
   token: z.string().min(10, "Reset token is required."),
@@ -9,6 +10,16 @@ const resetSchema = z.object({
 });
 
 export async function POST(req: Request) {
+  const clientIp =
+    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
+  const rl = checkRateLimit(`reset:${clientIp}`, 10, 15 * 60 * 1000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: `Too many reset attempts. Retry in ${rl.retryAfterSec}s.` },
+      { status: 429 }
+    );
+  }
+
   try {
     const body = await req.json();
     const parsed = resetSchema.safeParse(body);

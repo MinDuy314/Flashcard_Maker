@@ -1,4 +1,5 @@
 import base64
+import io
 import json
 import os
 import sys
@@ -6,6 +7,7 @@ import tempfile
 import threading
 import urllib.error
 import urllib.request
+import zipfile
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,6 +22,7 @@ if str(ROOT_DIR) not in sys.path:
 
 import DocExtract
 import api_server
+from youtube_transcript_api._errors import TranscriptsDisabled, VideoUnavailable
 
 
 def test_markitdown_extracts_real_docx():
@@ -90,8 +93,22 @@ def test_youtube_transcript_timestamps_and_error_handling():
         assert res["segments"][1]["label"] == "[01:05]"
         assert "[00:12] Welcome to active recall." in res["text"]
 
+    # Missing / disabled captions
+    with patch.object(DocExtract, "YouTubeTranscriptApi") as mock_api_cls:
+        mock_api_cls.return_value.list.side_effect = TranscriptsDisabled("dQw4w9WgXcQ")
+        with pytest.raises(DocExtract.YouTubeIngestionError) as disabled_err:
+            DocExtract.extract_youtube_transcript("https://youtu.be/dQw4w9WgXcQ")
+        assert disabled_err.value.code == "NO_CAPTIONS_AVAILABLE"
 
-def test_api_server_ingest_auth_and_temp_cleanup(tmp_path, monkeypatch):
+    # Private / unavailable video
+    with patch.object(DocExtract, "YouTubeTranscriptApi") as mock_api_cls:
+        mock_api_cls.return_value.list.side_effect = VideoUnavailable("dQw4w9WgXcQ")
+        with pytest.raises(DocExtract.YouTubeIngestionError) as unavail_err:
+            DocExtract.extract_youtube_transcript("https://youtu.be/dQw4w9WgXcQ")
+        assert unavail_err.value.code == "VIDEO_UNAVAILABLE"
+
+
+def test_api_server_ingest_security_and_temp_cleanup_on_failure(monkeypatch):
     monkeypatch.setenv("BACKEND_API_SECRET", "unit-test-secret")
     server = ThreadingHTTPServer(("127.0.0.1", 0), api_server.FlashcardAPIHandler)
     port = server.server_address[1]
@@ -116,7 +133,7 @@ def test_api_server_ingest_auth_and_temp_cleanup(tmp_path, monkeypatch):
         before_files = set(os.listdir(tempfile.gettempdir()))
         req_ok = urllib.request.Request(
             f"http://127.0.0.1:{port}/api/ingest/file",
-            data=json.dumps({"filename": "sample.docx", "contentBase64": b64}).encode("utf-8"),
+            data=json.dumps({"filename": "..\\..\\sample.docx", "contentBase64": b64}).encode("utf-8"),
             headers={
                 "Content-Type": "application/json",
                 "Authorization": "Bearer unit-test-secret",
@@ -129,23 +146,58 @@ def test_api_server_ingest_auth_and_temp_cleanup(tmp_path, monkeypatch):
             assert payload["extractor"] == "markitdown"
             assert payload["originalFilename"] == "sample.docx"
         after_files = set(os.listdir(tempfile.gettempdir()))
-        # Ensure no leftover .docx temp files remain
-        new_docx_temps = [f for f in (after_files - before_files) if f.endswith(".docx")]
-        assert new_docx_temps == []
+        assert [f for f in (after_files - before_files) if f.endswith(".docx")] == []
 
-        # 3. Unsupported extension -> 400
-        req_bad_ext = urllib.request.Request(
+        # 3. Disguised ELF binary renamed to .txt -> 400
+        elf_b64 = base64.b64encode(b"\x7fELF\x02\x01\x01\x00").decode("ascii")
+        req_elf = urllib.request.Request(
             f"http://127.0.0.1:{port}/api/ingest/file",
-            data=json.dumps({"filename": "malware.exe", "contentBase64": "aGVsbG8="}).encode("utf-8"),
+            data=json.dumps({"filename": "evil.txt", "contentBase64": elf_b64}).encode("utf-8"),
             headers={
                 "Content-Type": "application/json",
                 "Authorization": "Bearer unit-test-secret",
             },
             method="POST",
         )
-        with pytest.raises(urllib.error.HTTPError) as err2:
-            urllib.request.urlopen(req_bad_ext)
-        assert err2.value.code == 400
+        with pytest.raises(urllib.error.HTTPError) as elf_err:
+            urllib.request.urlopen(req_elf)
+        assert elf_err.value.code == 400
+
+        # 4. Non-OOXML ZIP renamed to .docx -> 400
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("not_word.txt", "fake")
+        fake_docx_b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+        req_fake_docx = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/ingest/file",
+            data=json.dumps({"filename": "fake.docx", "contentBase64": fake_docx_b64}).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": "Bearer unit-test-secret",
+            },
+            method="POST",
+        )
+        with pytest.raises(urllib.error.HTTPError) as docx_err:
+            urllib.request.urlopen(req_fake_docx)
+        assert docx_err.value.code == 400
+
+        # 5. Temp file MUST still be deleted when extraction raises an exception mid-flight
+        before_fail = set(os.listdir(tempfile.gettempdir()))
+        with patch.object(api_server, "extract_document_with_metadata", side_effect=RuntimeError("Boom")):
+            req_boom = urllib.request.Request(
+                f"http://127.0.0.1:{port}/api/ingest/file",
+                data=json.dumps({"filename": "boom.docx", "contentBase64": b64}).encode("utf-8"),
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": "Bearer unit-test-secret",
+                },
+                method="POST",
+            )
+            with pytest.raises(urllib.error.HTTPError) as boom_err:
+                urllib.request.urlopen(req_boom)
+            assert boom_err.value.code == 500
+        after_fail = set(os.listdir(tempfile.gettempdir()))
+        assert [f for f in (after_fail - before_fail) if f.endswith(".docx")] == []
     finally:
         server.shutdown()
         server.server_close()

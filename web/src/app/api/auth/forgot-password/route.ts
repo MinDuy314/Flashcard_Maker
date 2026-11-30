@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createPasswordResetToken } from "@/lib/auth/users";
+import { checkRateLimit } from "@/lib/security/rateLimit";
 import {
   getEmailTransportStatus,
   sendTransactionalEmail,
@@ -18,6 +19,18 @@ export async function POST(req: Request) {
       return NextResponse.json(
         { error: parsed.error.issues[0]?.message || "Invalid email." },
         { status: 400 }
+      );
+    }
+
+    const rl = checkRateLimit(
+      `forgot:${parsed.data.email.toLowerCase()}`,
+      5,
+      15 * 60 * 1000
+    );
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: `Too many reset requests. Retry in ${rl.retryAfterSec}s.` },
+        { status: 429 }
       );
     }
 

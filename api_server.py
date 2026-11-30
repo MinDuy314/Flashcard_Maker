@@ -8,10 +8,12 @@ Local HTTP API Bridge connecting Next.js to DocExtract.py:
 import base64
 import binascii
 import hmac
+import io
 import json
 import os
 import sys
 import tempfile
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -161,6 +163,30 @@ class FlashcardAPIHandler(BaseHTTPRequestHandler):
             self.send_response(404)
             self.end_headers()
 
+    def _validate_upload_content(self, ext: str, raw_bytes: bytes) -> str | None:
+        if ext == ".pdf":
+            if not raw_bytes.startswith(b"%PDF-"):
+                return "Invalid PDF signature."
+        elif ext in {".docx", ".pptx"}:
+            if not raw_bytes.startswith(b"PK"):
+                return f"Invalid {ext.upper()} archive signature."
+            try:
+                with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
+                    names = set(zf.namelist())
+                    expected = "word/document.xml" if ext == ".docx" else "ppt/presentation.xml"
+                    if "[Content_Types].xml" not in names or expected not in names:
+                        return f"Invalid {ext.upper()} OOXML document structure."
+            except zipfile.BadZipFile:
+                return f"Malformed {ext.upper()} archive."
+        elif ext in {".doc", ".ppt"}:
+            ole2 = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+            if not (raw_bytes.startswith(ole2) or (ext == ".doc" and raw_bytes.startswith(b"{\\rtf"))):
+                return f"Invalid legacy {ext.upper()} binary signature."
+        elif ext in {".txt", ".md"}:
+            if b"\x00" in raw_bytes[:8192] or raw_bytes.startswith((b"\x7fELF", b"MZ", b"%PDF-", b"PK\x03\x04")):
+                return f"Binary content disguised as {ext} is not allowed."
+        return None
+
     def _handle_ingest_file(self, body: dict):
         filename = str(body.get("filename") or "").strip()
         content_b64 = body.get("contentBase64")
@@ -168,7 +194,8 @@ class FlashcardAPIHandler(BaseHTTPRequestHandler):
             self._send_json(400, {"error": "filename and contentBase64 are required."})
             return
 
-        safe_name = Path(filename).name
+        safe_name = Path(filename.replace("\\", "/")).name
+        safe_name = "".join(ch for ch in safe_name if ord(ch) >= 32 and ch != "\x7f").strip()
         ext = Path(safe_name).suffix.lower()
         if ext not in ALLOWED_UPLOAD_EXTENSIONS:
             self._send_json(
@@ -188,6 +215,11 @@ class FlashcardAPIHandler(BaseHTTPRequestHandler):
             return
         if len(raw_bytes) > MAX_UPLOAD_BYTES:
             self._send_json(413, {"error": "Uploaded file exceeds 25 MB limit."})
+            return
+
+        content_err = self._validate_upload_content(ext, raw_bytes)
+        if content_err:
+            self._send_json(400, {"error": content_err})
             return
 
         temp_path: Path | None = None

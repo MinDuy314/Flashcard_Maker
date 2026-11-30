@@ -1,3 +1,5 @@
+import JSZip from "jszip";
+
 export const ALLOWED_INGEST_EXTENSIONS = [
   ".pdf",
   ".docx",
@@ -18,6 +20,11 @@ export function sanitizeFilename(rawName: string): string {
 export function getFileExtension(fileName: string): string {
   const idx = fileName.lastIndexOf(".");
   return idx >= 0 ? fileName.slice(idx).toLowerCase() : "";
+}
+
+function startsWithBytes(bytes: Uint8Array, prefix: number[]): boolean {
+  if (bytes.byteLength < prefix.length) return false;
+  return prefix.every((b, idx) => bytes[idx] === b);
 }
 
 export function validateUploadedFileBytes(
@@ -49,7 +56,6 @@ export function validateUploadedFileBytes(
     };
   }
 
-  // Magic-byte verification for PDF and OOXML (.docx/.pptx)
   if (ext === ".pdf") {
     const header = Buffer.from(bytes.subarray(0, 5)).toString("ascii");
     if (header !== "%PDF-") {
@@ -61,11 +67,7 @@ export function validateUploadedFileBytes(
   }
 
   if (ext === ".docx" || ext === ".pptx") {
-    if (
-      bytes.byteLength < 4 ||
-      bytes[0] !== 0x50 ||
-      bytes[1] !== 0x4b
-    ) {
+    if (!startsWithBytes(bytes, [0x50, 0x4b])) {
       return {
         ok: false,
         error: `Invalid ${ext.toUpperCase()} archive signature.`,
@@ -73,7 +75,76 @@ export function validateUploadedFileBytes(
     }
   }
 
+  if (ext === ".doc" || ext === ".ppt") {
+    const isOle2 = startsWithBytes(bytes, [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
+    const isRtf = ext === ".doc" && startsWithBytes(bytes, [0x7b, 0x5c, 0x72, 0x74, 0x66]);
+    if (!isOle2 && !isRtf) {
+      return {
+        ok: false,
+        error: `Invalid legacy ${ext.toUpperCase()} binary signature.`,
+      };
+    }
+  }
+
+  if (ext === ".txt" || ext === ".md") {
+    // Reject binary executables/archives disguised as .txt or .md
+    const sample = bytes.subarray(0, Math.min(bytes.byteLength, 8192));
+    if (sample.includes(0x00)) {
+      return {
+        ok: false,
+        error: `Binary content detected inside ${ext} file.`,
+      };
+    }
+    if (
+      startsWithBytes(bytes, [0x7f, 0x45, 0x4c, 0x46]) || // ELF
+      startsWithBytes(bytes, [0x4d, 0x5a]) || // PE/EXE
+      startsWithBytes(bytes, [0x25, 0x50, 0x44, 0x46]) || // PDF
+      startsWithBytes(bytes, [0x50, 0x4b, 0x03, 0x04]) // ZIP
+    ) {
+      return {
+        ok: false,
+        error: `Binary signature disguised as ${ext} text file is not allowed.`,
+      };
+    }
+  }
+
   return { ok: true, safeName, ext };
+}
+
+/**
+ * Full content-based validation including OOXML internal structure inspection
+ * for .docx and .pptx files.
+ */
+export async function validateUploadedFileContent(
+  fileName: string,
+  bytes: Uint8Array
+): Promise<{ ok: true; safeName: string; ext: string } | { ok: false; error: string }> {
+  const base = validateUploadedFileBytes(fileName, bytes);
+  if (!base.ok) return base;
+
+  if (base.ext === ".docx" || base.ext === ".pptx") {
+    try {
+      const zip = await JSZip.loadAsync(bytes);
+      const hasContentTypes = Boolean(zip.file("[Content_Types].xml"));
+      const hasExpectedRoot =
+        base.ext === ".docx"
+          ? Boolean(zip.file("word/document.xml"))
+          : Boolean(zip.file("ppt/presentation.xml"));
+      if (!hasContentTypes || !hasExpectedRoot) {
+        return {
+          ok: false,
+          error: `File does not contain valid ${base.ext.toUpperCase()} internal document structure.`,
+        };
+      }
+    } catch {
+      return {
+        ok: false,
+        error: `Malformed or unreadable ${base.ext.toUpperCase()} archive.`,
+      };
+    }
+  }
+
+  return base;
 }
 
 export function extractYouTubeVideoId(url: string): string | null {

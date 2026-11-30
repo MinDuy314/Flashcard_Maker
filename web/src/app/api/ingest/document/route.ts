@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireAuthenticatedUser } from "@/lib/auth/session";
-import { validateUploadedFileBytes } from "@/lib/ingestion/validation";
+import { validateUploadedFileContent } from "@/lib/ingestion/validation";
 
 export const maxDuration = 60;
 
@@ -21,7 +21,7 @@ export async function POST(req: Request) {
 
     const arrayBuf = await file.arrayBuffer();
     const bytes = new Uint8Array(arrayBuf);
-    const validation = validateUploadedFileBytes(file.name, bytes);
+    const validation = await validateUploadedFileContent(file.name, bytes);
 
     if (!validation.ok) {
       return NextResponse.json(
