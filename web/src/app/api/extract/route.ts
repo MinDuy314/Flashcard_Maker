@@ -92,6 +92,27 @@ function extractHeuristic(text: string): Flashcard[] {
   return pairs;
 }
 
+export async function GET() {
+  const backendUrl = (process.env.BACKEND_URL || "http://127.0.0.1:8000").replace(/\/+$/, "");
+  const ollamaUrl = (process.env.OLLAMA_BASE_URL || "http://127.0.0.1:11434").replace(/\/+$/, "");
+
+  const [pythonOk, ollamaOk] = await Promise.all([
+    fetch(`${backendUrl}/health`, { signal: AbortSignal.timeout(2500) })
+      .then((r) => r.ok)
+      .catch(() => false),
+    fetch(`${ollamaUrl}/api/tags`, { signal: AbortSignal.timeout(2500) })
+      .then((r) => r.ok)
+      .catch(() => false),
+  ]);
+
+  return NextResponse.json({
+    pythonBackend: pythonOk,
+    ollama: ollamaOk,
+    backendUrl,
+    ollamaUrl,
+  });
+}
+
 export async function POST(req: Request) {
   try {
     const body = await req.json();
@@ -163,14 +184,17 @@ export async function POST(req: Request) {
       // If local server is not running, gracefully try Ollama or fallback to Heuristic
     }
 
-    // Mode 3: Local Ollama (http://127.0.0.1:11434)
+    // Mode 3: Local Ollama (http://127.0.0.1:11434/api/chat -> /api/generate)
     if (mode === "ollama" || mode === "local") {
+      const ollamaBase = (process.env.OLLAMA_BASE_URL || "http://127.0.0.1:11434").replace(/\/+$/, "");
+      const targetModel = model || "qwen2.5:3b";
+
       try {
-        const ollamaRes = await fetch("http://127.0.0.1:11434/api/chat", {
+        const ollamaRes = await fetch(`${ollamaBase}/api/chat`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            model: model || "qwen2.5:3b",
+            model: targetModel,
             stream: false,
             messages: [
               { role: "system", content: SYSTEM_PROMPT },
@@ -191,7 +215,33 @@ export async function POST(req: Request) {
           }
         }
       } catch (err: any) {
-        console.warn("Ollama at http://127.0.0.1:11434 unreachable:", err.message);
+        console.warn(`Ollama /api/chat at ${ollamaBase} unreachable:`, err.message);
+      }
+
+      try {
+        const genRes = await fetch(`${ollamaBase}/api/generate`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            model: targetModel,
+            stream: false,
+            prompt: `${SYSTEM_PROMPT}\n\nDocument text:\n"""\n${text}\n"""`,
+            options: { temperature: 0.2 },
+          }),
+          signal: AbortSignal.timeout(30000),
+        });
+
+        if (genRes.ok) {
+          const data = await genRes.json();
+          const content = data.response || "";
+          const jsonMatch = content.match(/\[\s*\{[\s\S]*\}\s*\]/);
+          if (jsonMatch) {
+            const cards = JSON.parse(jsonMatch[0]);
+            return NextResponse.json({ cards, source: "ollama" });
+          }
+        }
+      } catch (err: any) {
+        console.warn(`Ollama /api/generate at ${ollamaBase} unreachable:`, err.message);
       }
     }
 

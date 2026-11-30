@@ -490,34 +490,52 @@ export default function Home() {
                     className="perspective-1000 w-full min-h-[280px] cursor-pointer select-none"
                   >
                     <div
-                      className={`relative w-full min-h-[280px] rounded-2xl p-8 border transition-transform duration-500 transform-style-3d ${
-                        isFlipped ? "rotate-y-180 bg-slate-900 text-white border-slate-800" : "bg-white border-slate-200 text-slate-900"
-                      } shadow-sm flex flex-col justify-between`}
+                      className={`relative w-full min-h-[280px] transition-transform duration-500 transform-style-3d ${
+                        isFlipped ? "rotate-y-180" : ""
+                      }`}
                     >
-                      {/* Top Header of Card */}
-                      <div className="flex items-center justify-between">
-                        <span
-                          className={`text-xs uppercase tracking-wider font-semibold px-2 py-0.5 rounded ${
-                            isFlipped ? "bg-slate-800 text-slate-300" : "bg-indigo-50 text-indigo-700"
-                          }`}
-                        >
-                          {isFlipped ? "Answer / Definition (Back)" : "Question / Prompt (Front)"}
-                        </span>
-                        <span className="text-xs font-mono opacity-50">
-                          {currentIndex + 1} / {cards.length}
-                        </span>
+                      {/* Front Face */}
+                      <div className="absolute inset-0 backface-hidden rounded-2xl p-8 border bg-white border-slate-200 text-slate-900 shadow-sm flex flex-col justify-between">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs uppercase tracking-wider font-semibold px-2 py-0.5 rounded bg-indigo-50 text-indigo-700">
+                            Question / Prompt (Front)
+                          </span>
+                          <span className="text-xs font-mono opacity-50">
+                            {currentIndex + 1} / {cards.length}
+                          </span>
+                        </div>
+
+                        <div className="my-auto py-6">
+                          <p className="text-center leading-relaxed text-lg font-medium text-slate-900">
+                            {currentCard.front}
+                          </p>
+                        </div>
+
+                        <div className="text-center text-xs opacity-40">
+                          Click or press Space to reveal answer
+                        </div>
                       </div>
 
-                      {/* Content Area */}
-                      <div className="my-auto py-6">
-                        <p className={`text-center leading-relaxed ${isFlipped ? "text-base font-normal text-slate-200" : "text-lg font-medium text-slate-900"}`}>
-                          {isFlipped ? currentCard.back : currentCard.front}
-                        </p>
-                      </div>
+                      {/* Back Face (pre-rotated 180deg so text reads left-to-right when flipped) */}
+                      <div className="absolute inset-0 backface-hidden rotate-y-180 rounded-2xl p-8 border bg-slate-900 text-white border-slate-800 shadow-sm flex flex-col justify-between">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs uppercase tracking-wider font-semibold px-2 py-0.5 rounded bg-slate-800 text-slate-300">
+                            Answer / Definition (Back)
+                          </span>
+                          <span className="text-xs font-mono opacity-50">
+                            {currentIndex + 1} / {cards.length}
+                          </span>
+                        </div>
 
-                      {/* Card Footer Hint */}
-                      <div className="text-center text-xs opacity-40">
-                        {isFlipped ? "Click or press Space to flip back" : "Click or press Space to reveal answer"}
+                        <div className="my-auto py-6">
+                          <p className="text-center leading-relaxed text-base font-normal text-slate-200">
+                            {currentCard.back}
+                          </p>
+                        </div>
+
+                        <div className="text-center text-xs opacity-40">
+                          Click or press Space to flip back
+                        </div>
                       </div>
                     </div>
                   </div>
