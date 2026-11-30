@@ -1,18 +1,23 @@
-import { getCurrentSessionUser } from "@/lib/auth/session";
+import React, { Suspense } from "react";
 import { redirect } from "next/navigation";
+import { getCurrentSessionUser } from "@/lib/auth/session";
+import { StudyPlayer } from "@/components/study/StudyPlayer";
 
-export default async function StudyShellPage() {
+export default async function StudyPage() {
   const user = await getCurrentSessionUser();
-  if (!user) redirect("/login?callbackUrl=/study");
+  if (!user) {
+    redirect("/login?callbackUrl=/study");
+  }
+
   return (
-    <div className="max-w-5xl mx-auto px-4 py-10">
-      <div className="bg-white rounded-2xl border border-slate-200 p-8 shadow-sm">
-        <h1 className="text-2xl font-bold text-slate-900">Adaptive Study Engine</h1>
-        <p className="text-sm text-slate-500 mt-2">
-          Continuous study mode with FSRS spaced repetition and local AI typed-answer evaluation
-          will be enabled in Phase 5 (<code>feature/adaptive-study</code>).
-        </p>
-      </div>
-    </div>
+    <Suspense
+      fallback={
+        <div className="max-w-4xl mx-auto px-4 py-12 text-sm text-slate-500">
+          Loading study player...
+        </div>
+      }
+    >
+      <StudyPlayer user={user} />
+    </Suspense>
   );
 }
