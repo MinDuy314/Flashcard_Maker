@@ -98,17 +98,27 @@ def load_base_model_cuda(cfg: Dict[str, Any]):
             bnb_4bit_use_double_quant=bool(model_cfg.get("bnb_4bit_use_double_quant", True)),
         )
 
-    tokenizer = AutoTokenizer.from_pretrained(model_cfg["name"], trust_remote_code=False)
+    try:
+        tokenizer = AutoTokenizer.from_pretrained(model_cfg["name"], trust_remote_code=False, local_files_only=True)
+        model = AutoModelForCausalLM.from_pretrained(
+            model_cfg["name"],
+            quantization_config=bnb_config,
+            dtype=compute_dtype,
+            device_map={"": 0},
+            trust_remote_code=False,
+            local_files_only=True,
+        )
+    except OSError:
+        tokenizer = AutoTokenizer.from_pretrained(model_cfg["name"], trust_remote_code=False)
+        model = AutoModelForCausalLM.from_pretrained(
+            model_cfg["name"],
+            quantization_config=bnb_config,
+            dtype=compute_dtype,
+            device_map={"": 0},
+            trust_remote_code=False,
+        )
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
-
-    model = AutoModelForCausalLM.from_pretrained(
-        model_cfg["name"],
-        quantization_config=bnb_config,
-        torch_dtype=compute_dtype,
-        device_map="auto",
-        trust_remote_code=False,
-    )
     model.config.use_cache = False
     if use_4bit:
         model = prepare_model_for_kbit_training(model)
@@ -164,6 +174,10 @@ def train_single_fold(fold_dir: Path, cfg: Dict[str, Any], out_dir: Path) -> Dic
         "optim": t_cfg.get("optim", "paged_adamw_8bit"),
         "logging_steps": int(t_cfg.get("logging_steps", 1)),
         "save_strategy": t_cfg.get("save_strategy", "no"),
+        "save_total_limit": int(t_cfg.get("save_total_limit", 1)),
+        "load_best_model_at_end": bool(t_cfg.get("load_best_model_at_end", False)),
+        "metric_for_best_model": t_cfg.get("metric_for_best_model", "eval_loss"),
+        "greater_is_better": bool(t_cfg.get("greater_is_better", False)),
         "seed": int(t_cfg.get("seed", 42)),
         "report_to": "none",
     }
