@@ -26,6 +26,7 @@ const NAV_ITEMS = [
   { href: "/", label: "Quick Studio", icon: Sparkles, protected: false },
   { href: "/workspace", label: "Workspace", icon: FolderKanban, protected: true },
   { href: "/ingest", label: "Ingest", icon: Upload, protected: true },
+  { href: "/generate", label: "AI Generate", icon: Sparkles, protected: true },
   { href: "/study", label: "Study", icon: GraduationCap, protected: true },
   { href: "/analytics", label: "Analytics", icon: BarChart3, protected: true },
   { href: "/backup", label: "Backup", icon: Archive, protected: true },
