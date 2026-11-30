@@ -1,0 +1,4 @@
+markitdown[docx,pdf,pptx]>=0.1.9
+pymupdf>=2.2.0
+youtube-transcript-api>=1.2.5
+pytest>=9.0.0

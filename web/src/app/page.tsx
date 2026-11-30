@@ -39,10 +39,9 @@ export default function Home() {
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
-  // Settings & Modes
-  const [mode, setMode] = useState<"local" | "ollama" | "cloud" | "heuristic">("local");
-  const [apiBase, setApiBase] = useState("");
-  const [apiKey, setApiKey] = useState("");
+  // Settings & Modes (Local-First Only)
+  const [mode, setMode] = useState<"local" | "ollama" | "heuristic">("local");
+  const [ollamaModel, setOllamaModel] = useState("qwen2.5:3b");
   const [showSettings, setShowSettings] = useState(false);
 
   // Study View State
@@ -62,16 +61,18 @@ export default function Home() {
         setIsFlipped((prev) => !prev);
       } else if (e.code === "ArrowRight") {
         e.preventDefault();
-        handleNext();
+        setIsFlipped(false);
+        setCurrentIndex((prev) => (prev + 1) % cards.length);
       } else if (e.code === "ArrowLeft") {
         e.preventDefault();
-        handlePrev();
+        setIsFlipped(false);
+        setCurrentIndex((prev) => (prev - 1 + cards.length) % cards.length);
       }
     };
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [activeTab, cards.length, currentIndex]);
+  }, [activeTab, cards.length]);
 
   const handleGenerate = async () => {
     if (!inputText.trim()) return;
@@ -85,8 +86,7 @@ export default function Home() {
         body: JSON.stringify({
           text: inputText,
           mode,
-          apiBase: apiBase.trim() || undefined,
-          apiKey: apiKey.trim() || undefined,
+          ...(mode === "ollama" ? { model: ollamaModel } : {}),
         }),
       });
 
@@ -243,18 +243,20 @@ export default function Home() {
         </div>
       </header>
 
-      {/* Settings Panel */}
+      {/* Settings Panel (Local-First Only) */}
       {showSettings && (
         <div className="my-4 p-4 rounded-xl bg-white border border-slate-200 shadow-sm transition-all">
-          <h2 className="text-sm font-semibold text-slate-800 mb-3">Inference Backend Configuration</h2>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 text-sm">
+          <h2 className="text-sm font-semibold text-slate-800 mb-3">
+            Local Inference Configuration (Cloud AI Disabled)
+          </h2>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-sm">
             <label
               className={`p-3 rounded-lg border cursor-pointer flex flex-col gap-1 ${
                 mode === "local" ? "border-indigo-600 bg-indigo-50/50" : "border-slate-200 hover:bg-slate-50"
               }`}
             >
               <div className="flex items-center justify-between">
-                <span className="font-medium text-slate-900">Apple Silicon MLX</span>
+                <span className="font-medium text-slate-900">Local Qwen 2.5 3B</span>
                 <input
                   type="radio"
                   name="mode"
@@ -263,7 +265,7 @@ export default function Home() {
                   className="accent-indigo-600"
                 />
               </div>
-              <span className="text-xs text-slate-500">Local python bridge (localhost:8000 via DocExtract.py)</span>
+              <span className="text-xs text-slate-500">Python bridge (127.0.0.1:8000 via DocExtract.py)</span>
             </label>
 
             <label
@@ -281,25 +283,7 @@ export default function Home() {
                   className="accent-indigo-600"
                 />
               </div>
-              <span className="text-xs text-slate-500">Direct Ollama API (localhost:11434)</span>
-            </label>
-
-            <label
-              className={`p-3 rounded-lg border cursor-pointer flex flex-col gap-1 ${
-                mode === "cloud" ? "border-indigo-600 bg-indigo-50/50" : "border-slate-200 hover:bg-slate-50"
-              }`}
-            >
-              <div className="flex items-center justify-between">
-                <span className="font-medium text-slate-900">Cloud API (Vercel)</span>
-                <input
-                  type="radio"
-                  name="mode"
-                  checked={mode === "cloud"}
-                  onChange={() => setMode("cloud")}
-                  className="accent-indigo-600"
-                />
-              </div>
-              <span className="text-xs text-slate-500">OpenRouter / Together / Groq / OpenAI</span>
+              <span className="text-xs text-slate-500">Direct Ollama API (127.0.0.1:11434)</span>
             </label>
 
             <label
@@ -317,32 +301,20 @@ export default function Home() {
                   className="accent-indigo-600"
                 />
               </div>
-              <span className="text-xs text-slate-500">Offline regex & markdown rules (instant)</span>
+              <span className="text-xs text-slate-500">Offline regex &amp; markdown rules (non-AI)</span>
             </label>
           </div>
 
-          {mode === "cloud" && (
-            <div className="mt-4 pt-3 border-t border-slate-100 grid grid-cols-1 md:grid-cols-2 gap-3">
-              <div>
-                <label className="text-xs font-medium text-slate-700">API Base URL</label>
-                <input
-                  type="text"
-                  placeholder="https://openrouter.ai/api/v1"
-                  value={apiBase}
-                  onChange={(e) => setApiBase(e.target.value)}
-                  className="mt-1 w-full px-3 py-1.5 text-xs rounded border border-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                />
-              </div>
-              <div>
-                <label className="text-xs font-medium text-slate-700">API Key</label>
-                <input
-                  type="password"
-                  placeholder="sk-or-v1-..."
-                  value={apiKey}
-                  onChange={(e) => setApiKey(e.target.value)}
-                  className="mt-1 w-full px-3 py-1.5 text-xs rounded border border-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                />
-              </div>
+          {mode === "ollama" && (
+            <div className="mt-4 pt-3 border-t border-slate-100 max-w-sm">
+              <label className="text-xs font-medium text-slate-700">Local Ollama Model Name</label>
+              <input
+                type="text"
+                placeholder="qwen2.5:3b"
+                value={ollamaModel}
+                onChange={(e) => setOllamaModel(e.target.value)}
+                className="mt-1 w-full px-3 py-1.5 text-xs rounded border border-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+              />
             </div>
           )}
         </div>
