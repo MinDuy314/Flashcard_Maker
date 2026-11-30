@@ -18,14 +18,14 @@ import sys
 from pathlib import Path
 from typing import List, Tuple, Dict, Any
 
-# Auto-re-execute inside local .venv if launched using system Python (Cross-platform: Mac/Linux/Windows)
+# Auto-re-execute inside local .venv only when invoked directly as CLI outside .venv
 _venv_dir = Path(__file__).resolve().parent / ".venv"
 _venv_python = next(
     (p for p in (_venv_dir / "Scripts/python.exe", _venv_dir / "python.exe", _venv_dir / "bin/python") if p.exists()),
     _venv_dir / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python"),
 )
 try:
-    if _venv_python.exists() and sys.executable != str(_venv_python):
+    if __name__ == "__main__" and _venv_python.exists() and Path(sys.executable).resolve() != _venv_python.resolve():
         if os.environ.get("_AUTO_VENV_ACTIVE") != "1":
             os.environ["_AUTO_VENV_ACTIVE"] = "1"
             os.execv(str(_venv_python), [str(_venv_python)] + sys.argv)
@@ -46,7 +46,21 @@ try:
 except ImportError:
     PYMUPDF_AVAILABLE = False
 
-# 3. Local LLM: Apple Silicon MLX (Mac) OR Transformers/PyTorch (Windows/Linux)
+# 3. YouTube captions / transcript extractor
+try:
+    from youtube_transcript_api import YouTubeTranscriptApi
+    from youtube_transcript_api._errors import (
+        IpBlocked as YT_IpBlocked,
+        NoTranscriptFound as YT_NoTranscriptFound,
+        RequestBlocked as YT_RequestBlocked,
+        TranscriptsDisabled as YT_TranscriptsDisabled,
+        VideoUnavailable as YT_VideoUnavailable,
+    )
+    YOUTUBE_TRANSCRIPT_AVAILABLE = True
+except ImportError:
+    YOUTUBE_TRANSCRIPT_AVAILABLE = False
+
+# 4. Local LLM: Apple Silicon MLX (Mac) OR Transformers/PyTorch (Windows/Linux)
 try:
     from mlx_lm import load as mlx_load, generate as mlx_generate
     MLX_AVAILABLE = True
@@ -150,11 +164,25 @@ def extract_with_pymupdf(file_path: Path) -> str:
 
 def extract_document_text(file_path: Path) -> str:
     """
-    Extracts text/markdown from PDF, DOC/DOCX, or PPT/PPTX.
-    Tries Microsoft MarkItDown first; falls back to PyMuPDF for PDFs.
+    Extracts text/markdown from PDF, DOC/DOCX, PPT/PPTX, TXT, or Markdown.
+    Tries Microsoft MarkItDown first; falls back to PyMuPDF for PDFs and UTF-8 read for TXT/MD.
     """
     if not file_path.exists():
         raise FileNotFoundError(f"File not found: {file_path}")
+
+    ext = file_path.suffix.lower()
+
+    # Plain text / Markdown can be read safely with UTF-8 fallback if MarkItDown is unavailable
+    if ext in {".txt", ".md"}:
+        if MARKITDOWN_AVAILABLE:
+            try:
+                md = MarkItDown()
+                result = md.convert(str(file_path))
+                if result.text_content and result.text_content.strip():
+                    return result.text_content
+            except Exception:
+                pass
+        return file_path.read_text(encoding="utf-8", errors="replace")
 
     # Step 1: Microsoft MarkItDown
     if MARKITDOWN_AVAILABLE:
@@ -172,7 +200,7 @@ def extract_document_text(file_path: Path) -> str:
         print("[Warning] Microsoft MarkItDown is not available. Trying fallback...")
 
     # Step 2: PyMuPDF Fallback (for PDFs)
-    if file_path.suffix.lower() == ".pdf":
+    if ext == ".pdf":
         try:
             print(f"[Fallback] Extracting '{file_path.name}' with PyMuPDF...")
             return extract_with_pymupdf(file_path)
@@ -183,6 +211,269 @@ def extract_document_text(file_path: Path) -> str:
         f"Unable to read '{file_path.name}'. "
         "Ensure MarkItDown (or PyMuPDF for PDFs) is properly installed."
     )
+
+
+def _segment_extracted_text(text: str) -> List[Dict[str, Any]]:
+    """
+    Builds reliable segment metadata from real page markers (<!-- Page N -->)
+    or Markdown headings (# ...). Never fabricates page numbers or headings.
+    """
+    page_blocks = re.split(r"<!--\s*Page\s+(\d+)\s*-->", text)
+    segments: List[Dict[str, Any]] = []
+
+    if len(page_blocks) > 2:
+        # Format: [preamble, page_num_1, content_1, page_num_2, content_2, ...]
+        for idx in range(1, len(page_blocks), 2):
+            page_num = int(page_blocks[idx])
+            body = page_blocks[idx + 1].strip() if idx + 1 < len(page_blocks) else ""
+            if body:
+                segments.append({
+                    "label": f"Page {page_num}",
+                    "pageNumber": page_num,
+                    "text": body,
+                })
+        return segments
+
+    current_heading: str | None = None
+    current_lines: List[str] = []
+
+    def flush_heading():
+        if current_lines:
+            body = "\n".join(current_lines).strip()
+            if body:
+                seg: Dict[str, Any] = {"text": body}
+                if current_heading:
+                    seg["sectionHeading"] = current_heading
+                    seg["label"] = current_heading
+                segments.append(seg)
+
+    for line in text.splitlines():
+        h = re.match(r"^(#{1,6})\s+(.+)$", line.strip())
+        if h:
+            flush_heading()
+            current_heading = h.group(2).strip()
+            current_lines = []
+        else:
+            current_lines.append(line)
+    flush_heading()
+
+    if not segments and text.strip():
+        segments.append({"text": text.strip()})
+    return segments
+
+
+def extract_document_with_metadata(
+    file_path: Path,
+    original_filename: str | None = None,
+) -> Dict[str, Any]:
+    """
+    Extracts document text and preserves reliable structural metadata.
+    """
+    ext = file_path.suffix.lower()
+    extractor_used = "markitdown"
+    text = ""
+
+    if ext in {".txt", ".md"}:
+        text = extract_document_text(file_path)
+        extractor_used = "markitdown" if MARKITDOWN_AVAILABLE else "plain_utf8"
+    else:
+        if MARKITDOWN_AVAILABLE:
+            try:
+                md = MarkItDown()
+                result = md.convert(str(file_path))
+                if result.text_content and result.text_content.strip():
+                    text = result.text_content
+                    extractor_used = "markitdown"
+            except Exception:
+                text = ""
+        if not text and ext == ".pdf":
+            text = extract_with_pymupdf(file_path)
+            extractor_used = "pymupdf"
+        elif not text:
+            text = extract_document_text(file_path)
+
+    segments = _segment_extracted_text(text)
+    page_numbers = [s["pageNumber"] for s in segments if "pageNumber" in s]
+    display_name = original_filename or file_path.name
+
+    return {
+        "title": Path(display_name).stem,
+        "originalFilename": display_name,
+        "sourceType": ext.lstrip("."),
+        "extractor": extractor_used,
+        "text": text,
+        "segments": segments,
+        "pageCount": max(page_numbers) if page_numbers else None,
+        "charCount": len(text),
+    }
+
+
+def extract_youtube_video_id(url: str) -> str | None:
+    """Extracts a validated 11-character YouTube video ID or returns None."""
+    if not isinstance(url, str):
+        return None
+    raw = url.strip()
+    patterns = [
+        r"^https?://(?:www\.|m\.)?youtube\.com/watch\?(?:[^#]*&)?v=([A-Za-z0-9_-]{11})(?:[&#]|$)",
+        r"^https?://youtu\.be/([A-Za-z0-9_-]{11})(?:[?#]|$)",
+        r"^https?://(?:www\.)?youtube\.com/(?:shorts|embed|live)/([A-Za-z0-9_-]{11})(?:[?#]|$)",
+    ]
+    for pat in patterns:
+        match = re.match(pat, raw)
+        if match:
+            return match.group(1)
+    return None
+
+
+def _format_timestamp(seconds: float) -> str:
+    total = max(0, int(seconds))
+    mins, secs = divmod(total, 60)
+    hours, mins = divmod(mins, 60)
+    if hours > 0:
+        return f"{hours:02d}:{mins:02d}:{secs:02d}"
+    return f"{mins:02d}:{secs:02d}"
+
+
+class YouTubeIngestionError(RuntimeError):
+    def __init__(self, code: str, message: str, status_code: int = 422, details: Dict[str, Any] | None = None):
+        super().__init__(message)
+        self.code = code
+        self.status_code = status_code
+        self.details = details or {}
+
+
+def extract_youtube_transcript(
+    url: str,
+    preferred_languages: List[str] | None = None,
+) -> Dict[str, Any]:
+    """
+    Fetches YouTube captions/transcripts with real timestamps without downloading video.
+    Never invents transcript text or timestamps.
+    """
+    video_id = extract_youtube_video_id(url)
+    if not video_id:
+        raise YouTubeIngestionError(
+            "INVALID_YOUTUBE_URL",
+            "Invalid YouTube URL. Supported formats: youtube.com/watch?v=..., youtu.be/..., youtube.com/shorts/...",
+            status_code=400,
+        )
+
+    if not YOUTUBE_TRANSCRIPT_AVAILABLE:
+        raise YouTubeIngestionError(
+            "TRANSCRIPT_LIBRARY_MISSING",
+            "youtube-transcript-api is not installed in the Python environment.",
+            status_code=503,
+        )
+
+    api = YouTubeTranscriptApi()
+    try:
+        transcript_list = api.list(video_id)
+        available = list(transcript_list)
+        if not available:
+            raise YouTubeIngestionError(
+                "NO_CAPTIONS_AVAILABLE",
+                "This YouTube video has no captions or transcripts available.",
+                status_code=422,
+            )
+
+        selected = None
+        if preferred_languages:
+            for lang in preferred_languages:
+                for t in available:
+                    if t.language_code.lower() == lang.lower():
+                        selected = t
+                        break
+                if selected is not None:
+                    break
+            if selected is None:
+                raise YouTubeIngestionError(
+                    "UNSUPPORTED_LANGUAGE",
+                    f"No transcript available in requested language(s): {', '.join(preferred_languages)}.",
+                    status_code=422,
+                    details={"availableLanguages": [t.language_code for t in available]},
+                )
+        else:
+            # Prefer manual English, then auto English, then first available transcript
+            for t in available:
+                if t.language_code.lower().startswith("en") and not t.is_generated:
+                    selected = t
+                    break
+            if selected is None:
+                for t in available:
+                    if t.language_code.lower().startswith("en"):
+                        selected = t
+                        break
+            if selected is None:
+                selected = available[0]
+
+        fetched = selected.fetch()
+    except YouTubeIngestionError:
+        raise
+    except YT_TranscriptsDisabled:
+        raise YouTubeIngestionError(
+            "NO_CAPTIONS_AVAILABLE",
+            "Captions/transcripts are disabled for this YouTube video.",
+            status_code=422,
+        )
+    except YT_NoTranscriptFound:
+        raise YouTubeIngestionError(
+            "NO_CAPTIONS_AVAILABLE",
+            "No usable transcript was found for this YouTube video.",
+            status_code=422,
+        )
+    except YT_VideoUnavailable:
+        raise YouTubeIngestionError(
+            "VIDEO_UNAVAILABLE",
+            "This YouTube video is private, deleted, or unavailable.",
+            status_code=404,
+        )
+    except (YT_IpBlocked, YT_RequestBlocked) as err:
+        raise YouTubeIngestionError(
+            "RATE_LIMITED",
+            f"YouTube blocked or rate-limited transcript retrieval: {err}",
+            status_code=429,
+        )
+    except Exception as err:
+        raise YouTubeIngestionError(
+            "TRANSCRIPT_EXTRACTION_FAILED",
+            f"Failed to retrieve YouTube transcript: {err}",
+            status_code=502,
+        )
+
+    segments: List[Dict[str, Any]] = []
+    lines: List[str] = []
+    for item in fetched:
+        raw_text = (getattr(item, "text", None) or "").strip()
+        if not raw_text:
+            continue
+        start_sec = float(getattr(item, "start", 0.0) or 0.0)
+        duration = float(getattr(item, "duration", 0.0) or 0.0)
+        stamp = _format_timestamp(start_sec)
+        segments.append({
+            "label": f"[{stamp}]",
+            "startSec": round(start_sec, 2),
+            "endSec": round(start_sec + duration, 2),
+            "text": raw_text,
+        })
+        lines.append(f"[{stamp}] {raw_text}")
+
+    if not segments:
+        raise YouTubeIngestionError(
+            "NO_CAPTIONS_AVAILABLE",
+            "The transcript returned no spoken text segments.",
+            status_code=422,
+        )
+
+    canonical_url = f"https://www.youtube.com/watch?v={video_id}"
+    return {
+        "videoId": video_id,
+        "sourceUrl": canonical_url,
+        "title": f"YouTube Video ({video_id})",
+        "language": selected.language_code,
+        "isGenerated": bool(selected.is_generated),
+        "segments": segments,
+        "text": "\n".join(lines),
+    }
 
 
 def extract_pairs_with_llm(text: str, adapter_path: str | None = None) -> List[Tuple[str, str]]:
@@ -453,7 +744,7 @@ def main():
     )
 
     args = parser.parse_args()
-    supported_exts = {".pdf", ".docx", ".doc", ".pptx", ".ppt"}
+    supported_exts = {".pdf", ".docx", ".doc", ".pptx", ".ppt", ".txt", ".md"}
     use_llm = not args.no_llm
 
     # Default: process files in current directory if no argument is passed

@@ -1,20 +1,26 @@
 #!/usr/bin/env python3
 """
-Lightweight Local HTTP API Server bridging Next.js to DocExtract.py (Qwen 2.5 3B).
-Supports Apple Silicon MLX (Mac) & PyTorch/CUDA (Windows/Linux).
-
-Runs with zero external web dependencies using standard library http.server.
+Local HTTP API Bridge connecting Next.js to DocExtract.py:
+- Knowledge Ingestion (MarkItDown, PyMuPDF, YouTube Transcripts)
+- Local LLM Inference (Qwen 2.5 3B via MLX or PyTorch/CUDA + LoRA adapters)
 """
 
+import base64
+import binascii
 import hmac
 import json
 import os
 import sys
-from http.server import HTTPServer, BaseHTTPRequestHandler
+import tempfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parent
 ADAPTERS_ROOT = (ROOT_DIR / "outputs" / "loso_adapters").resolve()
+
+ALLOWED_UPLOAD_EXTENSIONS = {".pdf", ".docx", ".doc", ".pptx", ".ppt", ".txt", ".md"}
+MAX_UPLOAD_BYTES = 25 * 1024 * 1024  # 25 MB raw file limit
+MAX_REQUEST_BYTES = 36 * 1024 * 1024  # Accommodates base64 JSON envelope
 
 
 def _load_dotenv(env_path: Path) -> None:
@@ -34,57 +40,80 @@ def _load_dotenv(env_path: Path) -> None:
 
 _load_dotenv(ROOT_DIR / ".env")
 BACKEND_API_SECRET = os.environ.get("BACKEND_API_SECRET", "").strip()
+ALLOWED_ORIGIN = os.environ.get("ALLOWED_ORIGIN", "http://localhost:3000").strip()
 
-# Auto-re-execute inside local .venv if launched using system Python (Cross-platform)
+# Auto-re-execute inside local .venv only when launched directly outside .venv
 _venv_dir = Path(__file__).resolve().parent / ".venv"
 _venv_python = next(
     (p for p in (_venv_dir / "Scripts/python.exe", _venv_dir / "python.exe", _venv_dir / "bin/python") if p.exists()),
     _venv_dir / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python"),
 )
 try:
-    if _venv_python.exists() and sys.executable != str(_venv_python):
+    if __name__ == "__main__" and _venv_python.exists() and Path(sys.executable).resolve() != _venv_python.resolve():
         if os.environ.get("_AUTO_VENV_ACTIVE") != "1":
             os.environ["_AUTO_VENV_ACTIVE"] = "1"
             os.execv(str(_venv_python), [str(_venv_python)] + sys.argv)
 except (PermissionError, OSError):
     pass
 
-# Import extraction logic from DocExtract.py in the same directory
 try:
     from DocExtract import (
-        extract_pairs_with_llm,
-        extract_pairs_heuristic,
+        MARKITDOWN_AVAILABLE,
         MLX_AVAILABLE,
+        PYMUPDF_AVAILABLE,
         TRANSFORMERS_AVAILABLE,
+        YOUTUBE_TRANSCRIPT_AVAILABLE,
+        YouTubeIngestionError,
+        extract_document_with_metadata,
+        extract_pairs_heuristic,
+        extract_pairs_with_llm,
+        extract_youtube_transcript,
+        get_llm_model,
     )
 except ImportError:
     print("[Error] Could not import DocExtract.py. Make sure you run from the project root.")
     sys.exit(1)
 
-PORT = 8000
+PORT = int(os.environ.get("BACKEND_PORT", "8000"))
 
 
 class FlashcardAPIHandler(BaseHTTPRequestHandler):
     def _send_cors_headers(self):
-        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Origin", ALLOWED_ORIGIN)
+        self.send_header("Vary", "Origin")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
 
     def _send_json(self, status_code: int, payload: dict):
+        encoded = json.dumps(payload).encode("utf-8")
         self.send_response(status_code)
         self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(encoded)))
         self._send_cors_headers()
         self.end_headers()
-        self.wfile.write(json.dumps(payload).encode("utf-8"))
+        self.wfile.write(encoded)
 
     def _is_authorized(self) -> bool:
-        if not BACKEND_API_SECRET:
+        secret = os.environ.get("BACKEND_API_SECRET", BACKEND_API_SECRET).strip()
+        if not secret:
             return True
         auth_header = self.headers.get("Authorization", "")
         if not auth_header.startswith("Bearer "):
             return False
         token = auth_header[len("Bearer "):].strip()
-        return hmac.compare_digest(token, BACKEND_API_SECRET)
+        return hmac.compare_digest(token, secret)
+
+    def _read_json_body(self) -> dict:
+        content_length = int(self.headers.get("Content-Length", 0))
+        if content_length <= 0:
+            raise ValueError("Empty request body")
+        if content_length > MAX_REQUEST_BYTES:
+            raise OverflowError("Request payload exceeds maximum allowed size")
+        raw = self.rfile.read(content_length).decode("utf-8")
+        data = json.loads(raw)
+        if not isinstance(data, dict):
+            raise ValueError("JSON object expected")
+        return data
 
     def _resolve_adapter(self, adapter_name: str | None) -> Path | None:
         if not adapter_name or adapter_name == "base":
@@ -114,38 +143,172 @@ class FlashcardAPIHandler(BaseHTTPRequestHandler):
                     if d.is_dir() and (d / "adapter_config.json").exists()
                 )
 
+            secret = os.environ.get("BACKEND_API_SECRET", BACKEND_API_SECRET).strip()
             resp = {
                 "status": "healthy",
-                "auth_required": bool(BACKEND_API_SECRET),
+                "auth_required": bool(secret),
                 "mlx_available": MLX_AVAILABLE,
                 "transformers_available": TRANSFORMERS_AVAILABLE,
+                "markitdown_available": MARKITDOWN_AVAILABLE,
+                "pymupdf_available": PYMUPDF_AVAILABLE,
+                "youtube_transcript_available": YOUTUBE_TRANSCRIPT_AVAILABLE,
                 "model": active_model,
                 "available_adapters": adapters,
-                "platform": sys.platform
+                "platform": sys.platform,
             }
             self._send_json(200, resp)
         else:
             self.send_response(404)
             self.end_headers()
 
+    def _handle_ingest_file(self, body: dict):
+        filename = str(body.get("filename") or "").strip()
+        content_b64 = body.get("contentBase64")
+        if not filename or not isinstance(content_b64, str) or not content_b64:
+            self._send_json(400, {"error": "filename and contentBase64 are required."})
+            return
+
+        safe_name = Path(filename).name
+        ext = Path(safe_name).suffix.lower()
+        if ext not in ALLOWED_UPLOAD_EXTENSIONS:
+            self._send_json(
+                400,
+                {"error": f"Unsupported file format '{ext}'. Allowed: {', '.join(sorted(ALLOWED_UPLOAD_EXTENSIONS))}"},
+            )
+            return
+
+        try:
+            raw_bytes = base64.b64decode(content_b64, validate=True)
+        except (binascii.Error, ValueError):
+            self._send_json(400, {"error": "Invalid base64 file content."})
+            return
+
+        if len(raw_bytes) == 0:
+            self._send_json(400, {"error": "Uploaded file is empty."})
+            return
+        if len(raw_bytes) > MAX_UPLOAD_BYTES:
+            self._send_json(413, {"error": "Uploaded file exceeds 25 MB limit."})
+            return
+
+        temp_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp:
+                tmp.write(raw_bytes)
+                temp_path = Path(tmp.name)
+
+            extracted = extract_document_with_metadata(temp_path, original_filename=safe_name)
+            extracted["fileSizeBytes"] = len(raw_bytes)
+            self._send_json(200, extracted)
+        finally:
+            if temp_path and temp_path.exists():
+                try:
+                    temp_path.unlink()
+                except OSError:
+                    pass
+
+    def _handle_ingest_youtube(self, body: dict):
+        url = str(body.get("url") or "").strip()
+        languages = body.get("languages")
+        if not url:
+            self._send_json(400, {"error": "YouTube URL is required."})
+            return
+        if languages is not None and not isinstance(languages, list):
+            self._send_json(400, {"error": "languages must be an array of language codes."})
+            return
+
+        try:
+            result = extract_youtube_transcript(url, preferred_languages=languages)
+            self._send_json(200, result)
+        except YouTubeIngestionError as err:
+            self._send_json(
+                err.status_code,
+                {"error": str(err), "code": err.code, **err.details},
+            )
+
+    def _handle_ai_chat(self, body: dict):
+        system_prompt = str(body.get("systemPrompt") or "").strip()
+        user_prompt = str(body.get("userPrompt") or "").strip()
+        adapter_name = body.get("adapter")
+        max_tokens = min(int(body.get("maxTokens") or 1400), 2048)
+
+        if not user_prompt:
+            self._send_json(400, {"error": "userPrompt is required."})
+            return
+        if not (MLX_AVAILABLE or TRANSFORMERS_AVAILABLE):
+            self._send_json(
+                503,
+                {"error": "Local Qwen LLM runtime (MLX or PyTorch/Transformers) is not installed on this server."},
+            )
+            return
+
+        try:
+            resolved_adapter = self._resolve_adapter(adapter_name)
+        except ValueError as err:
+            self._send_json(400, {"error": str(err)})
+            return
+
+        model, tokenizer = get_llm_model(
+            adapter_path=str(resolved_adapter) if resolved_adapter else None
+        )
+        prompt = tokenizer.apply_chat_template(
+            [
+                {"role": "system", "content": system_prompt or "You are a helpful educational AI assistant."},
+                {"role": "user", "content": user_prompt},
+            ],
+            tokenize=False,
+            add_generation_prompt=True,
+        )
+
+        if MLX_AVAILABLE:
+            from DocExtract import mlx_generate
+            output_text = mlx_generate(
+                model,
+                tokenizer,
+                prompt=prompt,
+                max_tokens=max_tokens,
+                verbose=False,
+            ).strip()
+            engine = "qwen-mlx"
+        else:
+            import torch
+            inputs = tokenizer(prompt, return_tensors="pt").to(model.device)
+            with torch.no_grad():
+                outputs = model.generate(**inputs, max_new_tokens=max_tokens, do_sample=False)
+            output_text = tokenizer.decode(
+                outputs[0][inputs.input_ids.shape[1]:],
+                skip_special_tokens=True,
+            ).strip()
+            adapter_label = resolved_adapter.name if resolved_adapter else "base"
+            engine = f"qwen-transformers:{adapter_label}"
+
+        self._send_json(200, {"content": output_text, "source": engine})
+
     def do_POST(self):
-        if self.path == "/api/extract":
-            if not self._is_authorized():
-                self._send_json(401, {"error": "Unauthorized: invalid or missing Bearer token"})
-                return
+        if not self._is_authorized():
+            self._send_json(401, {"error": "Unauthorized: invalid or missing Bearer token"})
+            return
 
-            content_length = int(self.headers.get("Content-Length", 0))
-            if content_length == 0:
-                self._send_json(400, {"error": "Empty request body"})
-                return
+        try:
+            body = self._read_json_body()
+        except OverflowError as err:
+            self._send_json(413, {"error": str(err)})
+            return
+        except (ValueError, json.JSONDecodeError) as err:
+            self._send_json(400, {"error": str(err)})
+            return
 
-            try:
-                body_raw = self.rfile.read(content_length).decode("utf-8")
-                body = json.loads(body_raw)
+        try:
+            if self.path == "/api/ingest/file":
+                self._handle_ingest_file(body)
+            elif self.path == "/api/ingest/youtube":
+                self._handle_ingest_youtube(body)
+            elif self.path == "/api/ai/chat":
+                self._handle_ai_chat(body)
+            elif self.path == "/api/extract":
                 text = body.get("text", "")
                 adapter_name = body.get("adapter")
 
-                if not text.strip():
+                if not isinstance(text, str) or not text.strip():
                     self._send_json(400, {"error": "No text provided"})
                     return
 
@@ -155,73 +318,54 @@ class FlashcardAPIHandler(BaseHTTPRequestHandler):
                     self._send_json(400, {"error": str(err)})
                     return
 
-                # Perform extraction
                 pairs = []
                 source = "heuristic"
                 if MLX_AVAILABLE or TRANSFORMERS_AVAILABLE:
                     try:
-                        backend_name = "MLX" if MLX_AVAILABLE else "PyTorch/Transformers"
                         adapter_label = resolved_adapter.name if resolved_adapter else "base"
-                        print(f"[API] Processing extraction with Qwen 2.5 3B ({backend_name}, adapter={adapter_label})...")
                         pairs = extract_pairs_with_llm(
                             text,
                             adapter_path=str(resolved_adapter) if resolved_adapter else None,
                         )
                         if not pairs:
-                            print("[API] LLM returned no structured pairs, falling back to heuristics...")
                             pairs = extract_pairs_heuristic(text)
                         source = "qwen-mlx" if MLX_AVAILABLE else f"qwen-transformers:{adapter_label}"
-                    except Exception as err:
-                        print(f"[API] LLM inference error: {err}. Falling back to heuristics...")
+                    except Exception:
                         pairs = extract_pairs_heuristic(text)
                 else:
-                    print(f"[API] No LLM engine detected. Using heuristic extraction...")
                     pairs = extract_pairs_heuristic(text)
 
                 if not pairs:
-                    # Guarantee at least 1 card so the deck is never empty
                     pairs = [("Summary / Core Concept", text.strip()[:400] + "...")]
 
                 cards = [{"front": q, "back": a} for (q, a) in pairs]
                 self._send_json(200, {"cards": cards, "source": source})
-
-            except (BrokenPipeError, ConnectionResetError):
-                print("[Server] Client disconnected before response could be sent.")
-                return
-            except Exception as e:
-                print(f"[Server] Error handling request: {e}")
-                try:
-                    self.send_response(500)
-                    self.send_header("Content-Type", "application/json")
-                    self._send_cors_headers()
-                    self.end_headers()
-                    self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
-                except (BrokenPipeError, ConnectionResetError):
-                    pass
-        else:
-            self.send_response(404)
-            self.end_headers()
+            else:
+                self._send_json(404, {"error": "Endpoint not found"})
+        except (BrokenPipeError, ConnectionResetError):
+            return
+        except Exception as e:
+            self._send_json(500, {"error": str(e)})
 
     def log_message(self, format, *args):
-        # Clean logging
         print(f"[Server] {self.address_string()} - {format % args}")
 
 
 def run_server():
-    HTTPServer.allow_reuse_address = True
+    ThreadingHTTPServer.allow_reuse_address = True
     server_address = ("127.0.0.1", PORT)
-    httpd = HTTPServer(server_address, FlashcardAPIHandler)
+    httpd = ThreadingHTTPServer(server_address, FlashcardAPIHandler)
     print("=" * 60)
     print(f" Flashcard Local API Bridge listening on http://127.0.0.1:{PORT}")
-    print(f" MLX Qwen 2.5 3B Available: {MLX_AVAILABLE}")
-    print(f" Transformers Available:    {TRANSFORMERS_AVAILABLE}")
-    print(f" Health check: http://127.0.0.1:{PORT}/health")
+    print(f" MarkItDown Available:       {MARKITDOWN_AVAILABLE}")
+    print(f" PyMuPDF Available:          {PYMUPDF_AVAILABLE}")
+    print(f" YouTube Transcripts Ready:  {YOUTUBE_TRANSCRIPT_AVAILABLE}")
+    print(f" MLX Qwen 2.5 3B Available:  {MLX_AVAILABLE}")
+    print(f" Transformers Available:     {TRANSFORMERS_AVAILABLE}")
     print("=" * 60)
 
-    # Pre-load the model into GPU memory so subsequent requests are fast
     if MLX_AVAILABLE or TRANSFORMERS_AVAILABLE:
         try:
-            from DocExtract import get_llm_model
             print("[Server] Warming up Qwen 2.5 3B model into GPU memory...")
             get_llm_model()
             print("[Server] Model ready for incoming requests!")
