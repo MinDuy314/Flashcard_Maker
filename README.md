@@ -134,9 +134,10 @@ cd web && npm run dev
    - **Limitations**: Fails transparently if a video has captions disabled, is private/unavailable, lacks the requested language, or is rate-limited by YouTube. Internet access is used only to retrieve captions; all downstream processing and AI generation run locally.
 3. **Explicit User Choice (No Auto-Generation)**:
    - After previewing extracted text and source metadata, users choose **Generate Flashcards**, **Create Summary**, **Save Notes to Workspace**, **Retain Source Text**, or **Discard**.
-4. **Local-Only AI Generation (`/generate`) & Fallback Behavior**:
-   - **Quick AI** and **Advanced Mode** (difficulty, count, card types `qa`/`definition`/`cloze`/`mcq`, language, focus topics, verified non-fabricated citations) run strictly via **Local Qwen 2.5 3B** (`api_server.py`) or **Local Ollama** (`/api/models/health`).
-   - Outputs are validated with **Zod** schemas; untrusted document/transcript text is isolated inside `<UNTRUSTED_STUDY_MATERIAL>` delimiters.
+4. **Local-Only AI Generation (`/generate` & `/` Quick Studio) & Fallback Behavior**:
+   - **Quick Studio (`/`)**: Publicly accessible for fast local testing (`64 KB` body limit; anonymous AI extraction capped at `4,000` chars and `5` AI requests / 15 min per client, `15` / 15 min global, or `20` heuristic requests / 15 min; authenticated users allow up to `12,000` chars and `25` requests / 10 min).
+   - **Quick AI** and **Advanced Mode** (`/generate`: difficulty, count, card types `qa`/`definition`/`cloze`/`mcq`, language, focus topics, verified non-fabricated citations) run strictly via **Local Qwen 2.5 3B** (`api_server.py`) or **Local Ollama** (`/api/models/health`).
+   - Outputs are validated with **Zod** schemas; untrusted document/transcript text is isolated inside `<UNTRUSTED_STUDY_MATERIAL>` delimiters. All custom mutating API routes enforce same-origin CSRF checks (`Origin`/`Referer`/`Sec-Fetch-Site`).
    - If local AI is offline or returns invalid JSON, the UI reports the error and offers **Retry**, **Switch Local Engine**, or **Use Non-AI Heuristic Fallback**.
 
 ---
@@ -204,8 +205,8 @@ The study engine and formative feedback design are informed by peer-reviewed cog
 ## 9. Verification, Testing & Build Commands
 
 ```bash
-# Python ingestion & API bridge tests (from repo root)
-./.venv/bin/pytest -v tests/test_ingestion.py
+# Python ingestion, API bridge, and eval plotting tests (from repo root)
+./.venv/bin/pytest -v tests/test_ingestion.py tests/test_eval_plotting.py
 
 # Web unit & integration tests (from web/)
 cd web
@@ -226,8 +227,9 @@ npm audit
 
 ---
 
-## 10. Known Limitations & CLI Usage
+## 10. Known Limitations, LOSO Training Eval & CLI Usage
 
-- **CLI Extraction (`DocExtract.py`)**: Preserved unchanged for batch CLI conversion (`python DocExtract.py "path/to/doc.pdf" --no-llm` or with `--adapter`).
+- **CLI Extraction (`DocExtract.py`)**: Preserved for batch CLI conversion (`python DocExtract.py "path/to/doc.pdf" --no-llm` or with `--adapter`).
+- **LOSO Evaluation & Trend Charts (`training/eval_loso.py`)**: Evaluates held-out folds on CUDA, records run history in `outputs/loso_adapters/eval_history.json`, exports `loso_eval_table.csv`, and renders a 4-panel Matplotlib dashboard (`outputs/loso_adapters/loso_eval_charts.png`). Use `python training/eval_loso.py --plot-only` to regenerate charts and tables from an existing `loso_summary.json` without re-running CUDA inference.
 - **Local LLM Hardware**: Running Qwen 2.5 3B locally requires Apple Silicon MLX (~2–4 GB unified memory) or NVIDIA CUDA 4-bit NF4 (4 GB+ VRAM), or local Ollama (`qwen2.5:3b`). When neither is running, document ingestion via MarkItDown/PyMuPDF and deterministic FSRS studying still work offline, and extraction offers explicit non-AI heuristic fallback.
-- **Email & Google OAuth**: Require configuring `RESEND_API_KEY`/`SMTP_*` and `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`; when unconfigured, the app reports honest disabled/unconfirmed status rather than simulating success.
+- **Email & Deferred Google OAuth**: Password reset and retention reminder emails require configuring `EMAIL_FROM` + (`RESEND_API_KEY` or `SMTP_*`); when unconfigured, the app reports honest disabled/unconfirmed status rather than simulating success. Google OAuth is deferred for initial launch (`ENABLE_GOOGLE_OAUTH=false`) and remains hidden until explicitly enabled with `ENABLE_GOOGLE_OAUTH=true`, `GOOGLE_CLIENT_ID`, and `GOOGLE_CLIENT_SECRET`.
