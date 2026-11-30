@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 
+export const maxDuration = 60;
+
 export interface Flashcard {
   id?: string;
   front: string;
@@ -95,6 +97,7 @@ export async function POST(req: Request) {
     const body = await req.json();
     const {
       text,
+      adapter,
       mode = "local", // "local" | "ollama" | "cloud" | "heuristic"
       apiBase = process.env.LLM_API_BASE || "http://127.0.0.1:8000",
       apiKey = process.env.LLM_API_KEY || "",
@@ -115,31 +118,47 @@ export async function POST(req: Request) {
       });
     }
 
-    // Mode 2: Local Python MLX Bridge (api_server.py running DocExtract.py on Apple Silicon)
+    // Mode 2: Local / Tailscale Funnel Python Bridge (api_server.py running DocExtract.py)
     if (mode === "local") {
+      const backendUrl = (process.env.BACKEND_URL || "http://127.0.0.1:8000").replace(/\/+$/, "");
+      const backendSecret = process.env.BACKEND_API_SECRET || "";
+      const timeoutMs = Number(process.env.BACKEND_TIMEOUT_MS || 55000);
+
       try {
-        const localRes = await fetch("http://127.0.0.1:8000/api/extract", {
+        const headers: Record<string, string> = { "Content-Type": "application/json" };
+        if (backendSecret) {
+          headers["Authorization"] = `Bearer ${backendSecret}`;
+        }
+
+        const localRes = await fetch(`${backendUrl}/api/extract`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text }),
-          signal: AbortSignal.timeout(180000), // 3-minute timeout for local LLM inference
+          headers,
+          body: JSON.stringify({ text, ...(adapter ? { adapter } : {}) }),
+          signal: AbortSignal.timeout(timeoutMs),
         });
+
+        if (localRes.status === 401) {
+          return NextResponse.json(
+            { error: "Backend authentication failed. Check BACKEND_API_SECRET on Vercel and your laptop." },
+            { status: 502 }
+          );
+        }
 
         if (localRes.ok) {
           const data = await localRes.json();
           const receivedCards = Array.isArray(data.cards) ? data.cards : [];
           if (receivedCards.length > 0) {
-            return NextResponse.json({ cards: receivedCards, source: "local-mlx" });
+            return NextResponse.json({ cards: receivedCards, source: data.source || "local-backend" });
           }
           // If local server returned empty, generate fallback cards
           const fallback = extractHeuristic(text);
           return NextResponse.json({
             cards: fallback.length > 0 ? fallback : [{ front: "Core Summary", back: text.trim().slice(0, 300) }],
-            source: "local-mlx-fallback",
+            source: "local-backend-fallback",
           });
         }
       } catch (err: any) {
-        console.warn("Local MLX API at http://127.0.0.1:8000 unreachable:", err.message);
+        console.warn(`Backend API at ${backendUrl} unreachable:`, err.message);
       }
       // If local server is not running, gracefully try Ollama or fallback to Heuristic
     }

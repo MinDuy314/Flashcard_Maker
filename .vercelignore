@@ -1,0 +1,14 @@
+.venv/
+.git/
+data/
+outputs/
+training/
+SampleResult/
+Pipeline/
+Frontend/
+web/node_modules/
+web/.next/
+*.docx
+*.pdf
+*.png
+*.py

@@ -21,7 +21,10 @@ WEB_DIR = ROOT_DIR / "web"
 
 # Cross-platform venv detection
 _venv_dir = ROOT_DIR / ".venv"
-_venv_python = _venv_dir / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+_venv_python = next(
+    (p for p in (_venv_dir / "Scripts/python.exe", _venv_dir / "python.exe", _venv_dir / "bin/python") if p.exists()),
+    _venv_dir / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python"),
+)
 PYTHON_EXE = str(_venv_python) if _venv_python.exists() else sys.executable
 
 
