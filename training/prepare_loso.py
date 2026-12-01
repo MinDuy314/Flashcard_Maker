@@ -4,11 +4,12 @@ Prepare Leave-One-Subject-Out (LOSO) folds from ground_truth_training_dataset.js
 
 Converts each record's `target_flashcards` (question/answer) into the exact
 [{"front": ..., "back": ...}] chat format expected by DocExtract.py, writes
-data/processed/all_chat_samples.jsonl, and generates 5 LOSO folds under
-data/loso_folds/.
+data/processed/all_chat_samples.jsonl, and generates one LOSO fold per subject
+under data/loso_folds/.
 """
 
 import json
+import shutil
 from pathlib import Path
 from typing import Dict, List, Any
 
@@ -78,6 +79,11 @@ def main() -> None:
 
     subjects = sorted({s["subject"] for s in samples})
     print(f"Loaded {len(samples)} samples across {len(subjects)} subjects: {subjects}")
+
+    if FOLDS_DIR.exists():
+        for existing_fold in FOLDS_DIR.glob("fold_*"):
+            if existing_fold.is_dir():
+                shutil.rmtree(existing_fold)
 
     manifest = []
     for fold_idx, held_out in enumerate(subjects, start=1):

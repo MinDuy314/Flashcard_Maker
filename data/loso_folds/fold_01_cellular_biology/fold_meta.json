@@ -1,12 +1,17 @@
 {
   "fold_name": "fold_01_cellular_biology",
   "held_out_subject": "01_cellular_biology",
-  "train_count": 8,
+  "train_count": 18,
   "val_count": 2,
   "train_subjects": [
     "02_macroeconomics",
     "03_contract_law",
     "04_machine_learning",
-    "05_thermodynamics"
+    "05_thermodynamics",
+    "06_organic_chemistry",
+    "07_world_history",
+    "08_neuroscience",
+    "09_computer_networks",
+    "10_corporate_finance"
   ]
 }

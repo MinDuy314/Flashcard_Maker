@@ -1,12 +1,17 @@
 {
   "fold_name": "fold_05_thermodynamics",
   "held_out_subject": "05_thermodynamics",
-  "train_count": 8,
+  "train_count": 18,
   "val_count": 2,
   "train_subjects": [
     "01_cellular_biology",
     "02_macroeconomics",
     "03_contract_law",
-    "04_machine_learning"
+    "04_machine_learning",
+    "06_organic_chemistry",
+    "07_world_history",
+    "08_neuroscience",
+    "09_computer_networks",
+    "10_corporate_finance"
   ]
 }

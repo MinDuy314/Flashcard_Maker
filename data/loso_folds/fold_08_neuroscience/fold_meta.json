@@ -1,0 +1,17 @@
+{
+  "fold_name": "fold_08_neuroscience",
+  "held_out_subject": "08_neuroscience",
+  "train_count": 18,
+  "val_count": 2,
+  "train_subjects": [
+    "01_cellular_biology",
+    "02_macroeconomics",
+    "03_contract_law",
+    "04_machine_learning",
+    "05_thermodynamics",
+    "06_organic_chemistry",
+    "07_world_history",
+    "09_computer_networks",
+    "10_corporate_finance"
+  ]
+}
