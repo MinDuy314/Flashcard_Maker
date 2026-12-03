@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireAuthenticatedUser } from "@/lib/auth/session";
 import { requireSameOrigin } from "@/lib/security/csrf";
 import { incrementPublicDeckCopy } from "@/lib/community/repository";
+import { ensureDemoCommunitySeeded } from "@/lib/community/demoSeeder";
 
 export async function POST(
   req: Request,
@@ -13,6 +14,7 @@ export async function POST(
   const auth = await requireAuthenticatedUser();
   if (auth.errorResponse) return auth.errorResponse;
 
+  await ensureDemoCommunitySeeded();
   const { slug } = await context.params;
   const deck = await incrementPublicDeckCopy(slug);
   if (!deck) {

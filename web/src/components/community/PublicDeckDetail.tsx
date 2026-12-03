@@ -215,10 +215,17 @@ export function PublicDeckDetail({ slug }: { slug: string }) {
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h1 className="text-2xl font-bold text-slate-900">{deck.title}</h1>
-            <p className="text-xs text-slate-500 mt-1">
-              Published by <strong>{deck.authorName}</strong> • {deck.cardCount} cards •{" "}
-              {deck.copyCount} copies
-            </p>
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 mt-1">
+              <span>
+                Published by <strong>{deck.authorName}</strong> • {deck.cardCount} cards •{" "}
+                {deck.copyCount} copies
+              </span>
+              {deck.authorUserId.startsWith("demo-community-") && (
+                <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-medium">
+                  Sample Community Author
+                </span>
+              )}
+            </div>
             {deck.originAuthorName && (
               <p className="text-[11px] text-indigo-600 mt-1">
                 Adapted from {deck.originAuthorName}
@@ -288,9 +295,28 @@ export function PublicDeckDetail({ slug }: { slug: string }) {
               key={idx}
               className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/40 text-xs flex flex-col gap-1"
             >
-              <span className="font-semibold text-slate-900">
-                {idx + 1}. {c.front}
-              </span>
+              <div className="flex items-start justify-between gap-2">
+                <span className="font-semibold text-slate-900">
+                  {idx + 1}. {c.front}
+                </span>
+                <span className="text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded bg-slate-200/70 text-slate-600 shrink-0">
+                  {c.cardType}
+                </span>
+              </div>
+              {c.cardType === "mcq" && Array.isArray(c.choices) && c.choices.length > 0 && (
+                <ul className="pl-4 list-disc text-slate-500 my-1 space-y-0.5">
+                  {c.choices.map((choice, cIdx) => (
+                    <li
+                      key={cIdx}
+                      className={
+                        cIdx === c.correctChoiceIndex ? "font-medium text-emerald-700" : ""
+                      }
+                    >
+                      {choice}
+                    </li>
+                  ))}
+                </ul>
+              )}
               <span className="text-slate-600">{c.back}</span>
             </div>
           ))}

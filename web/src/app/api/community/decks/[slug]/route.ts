@@ -5,11 +5,13 @@ import {
   deletePublicDeck,
   getPublicDeckBySlug,
 } from "@/lib/community/repository";
+import { ensureDemoCommunitySeeded } from "@/lib/community/demoSeeder";
 
 export async function GET(
   _req: Request,
   context: { params: Promise<{ slug: string }> }
 ) {
+  await ensureDemoCommunitySeeded();
   const { slug } = await context.params;
   const deck = await getPublicDeckBySlug(slug);
   if (!deck) {

@@ -11,6 +11,15 @@ import {
 
 export const DEMO_EMAIL = "demo@local.flashcard-platform.test";
 export const DEMO_USER_ID = "demo-sandbox-user";
+export const DEMO_COMMUNITY_EMAIL_SUFFIX = "@demo.flashcard-platform.test";
+
+export function isReservedDemoEmail(email: string): boolean {
+  const normalized = normalizeEmail(email);
+  return (
+    normalized === DEMO_EMAIL ||
+    normalized.endsWith(DEMO_COMMUNITY_EMAIL_SUFFIX)
+  );
+}
 
 export const DEFAULT_USER_PREFERENCES: UserPreferences = {
   preferredEngine: "local-qwen",
@@ -140,7 +149,7 @@ export async function createUserWithPassword(input: {
   await ensureDatabaseMigrated();
   const db = getDbClient();
   const email = normalizeEmail(input.email);
-  if (email === DEMO_EMAIL) {
+  if (isReservedDemoEmail(email)) {
     throw new Error("Reserved demo email cannot be registered.");
   }
 
@@ -178,7 +187,7 @@ export async function authenticateWithPassword(
   password: string
 ): Promise<UserProfile | null> {
   const normalized = normalizeEmail(email);
-  if (normalized === DEMO_EMAIL) {
+  if (isReservedDemoEmail(normalized)) {
     return null;
   }
   const user = await findUserByEmail(normalized);
@@ -203,7 +212,7 @@ export async function upsertGoogleOAuthUser(input: {
   await ensureDatabaseMigrated();
   const db = getDbClient();
   const email = normalizeEmail(input.email);
-  if (email === DEMO_EMAIL) {
+  if (isReservedDemoEmail(email)) {
     throw new Error("Reserved demo email cannot be linked via OAuth.");
   }
 
@@ -355,7 +364,7 @@ export async function createPasswordResetToken(
   email: string
 ): Promise<{ rawToken: string; user: UserProfile } | null> {
   const normalized = normalizeEmail(email);
-  if (normalized === DEMO_EMAIL) {
+  if (isReservedDemoEmail(normalized)) {
     return null;
   }
 

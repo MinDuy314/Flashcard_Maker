@@ -308,18 +308,31 @@ export function CommunityLibrary() {
                 <p className="text-xs text-slate-500 mt-1 line-clamp-2">
                   {deck.description || "Shared flashcard deck"}
                 </p>
-                <p className="text-[11px] text-slate-400 mt-2">
-                  By <strong>{deck.authorName}</strong> • {deck.copyCount} copies
-                </p>
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400 mt-2">
+                  <span>
+                    By <strong className="text-slate-600">{deck.authorName}</strong> •{" "}
+                    {deck.copyCount} copies
+                  </span>
+                  {deck.authorUserId.startsWith("demo-community-") && (
+                    <span className="px-1.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-medium">
+                      Sample
+                    </span>
+                  )}
+                </div>
                 {deck.tags.length > 0 && (
                   <div className="flex flex-wrap gap-1 mt-2">
                     {deck.tags.map((t) => (
-                      <span
+                      <button
                         key={t}
-                        className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px]"
+                        type="button"
+                        onClick={() => {
+                          setQuery(t);
+                          void loadDecks(t);
+                        }}
+                        className="px-2 py-0.5 rounded-full bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 text-slate-600 text-[10px] transition-colors"
                       >
                         #{t}
-                      </span>
+                      </button>
                     ))}
                   </div>
                 )}

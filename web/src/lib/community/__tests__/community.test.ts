@@ -179,4 +179,104 @@ describe("Community Library, Privacy Sanitization & Moderation", () => {
     expect(blocked.allowed).toBe(false);
     expect(blocked.retryAfterSec).toBeGreaterThan(0);
   });
+
+  it("seeds demo community authors, decks, and comments when ENABLE_DEMO_MODE is enabled and hides them when disabled", async () => {
+    const origDemoMode = process.env.ENABLE_DEMO_MODE;
+    const {
+      ensureDemoCommunitySeeded,
+      resetCommunityDemoSeedCacheForTests,
+    } = await import("@/lib/community/demoSeeder");
+    const { authenticateWithPassword, createPasswordResetToken } = await import(
+      "@/lib/auth/users"
+    );
+
+    try {
+      process.env.ENABLE_DEMO_MODE = "true";
+      resetCommunityDemoSeedCacheForTests();
+
+      const firstSeed = await ensureDemoCommunitySeeded();
+      expect(firstSeed).toBe(true);
+
+      // Idempotent on subsequent calls
+      const secondSeed = await ensureDemoCommunitySeeded();
+      expect(secondSeed).toBe(false);
+
+      const seededDecks = await listPublicDecks();
+      expect(seededDecks.length).toBeGreaterThanOrEqual(5);
+
+      const distinctAuthors = new Set(seededDecks.map((d) => d.authorUserId));
+      expect(distinctAuthors.size).toBeGreaterThanOrEqual(4);
+
+      const transformersDeck = await getPublicDeckBySlug(
+        "transformer-architecture-attention"
+      );
+      expect(transformersDeck).not.toBeNull();
+      expect(transformersDeck?.cards.length).toBeGreaterThanOrEqual(4);
+
+      const comments = await listDeckComments(transformersDeck!.id);
+      expect(comments.length).toBeGreaterThanOrEqual(1);
+
+      // Demo community users cannot sign in via password, register, or reset passwords
+      expect(
+        await authenticateWithPassword(
+          "marcus.chen@demo.flashcard-platform.test",
+          "anything"
+        )
+      ).toBeNull();
+      expect(
+        await createPasswordResetToken("marcus.chen@demo.flashcard-platform.test")
+      ).toBeNull();
+      await expect(
+        createUserWithPassword({
+          email: "marcus.chen@demo.flashcard-platform.test",
+          name: "Spoof",
+          password: "Password123",
+        })
+      ).rejects.toThrow();
+
+      // Publish a real user's deck alongside seeded demo decks
+      const realAuthor = await createUserWithPassword({
+        email: "real.author@example.com",
+        name: "Real Author",
+        password: "Password123",
+      });
+      await publishPublicDeck({
+        authorUserId: realAuthor.id,
+        authorName: realAuthor.name,
+        deck: {
+          title: "Real User Physics Deck",
+          description: "Thermodynamics basics",
+          tags: ["physics"],
+          originDeckId: null,
+          originAuthorName: null,
+        },
+        cards: [
+          {
+            cardType: "qa",
+            front: "What is the first law of thermodynamics?",
+            back: "Energy is conserved; internal energy change equals heat added minus work done.",
+            difficulty: "beginner",
+            language: "en",
+          },
+        ],
+      });
+
+      // Turning ENABLE_DEMO_MODE=false skips seeding and hides demo authors/decks/comments
+      process.env.ENABLE_DEMO_MODE = "false";
+      resetCommunityDemoSeedCacheForTests();
+      expect(await ensureDemoCommunitySeeded()).toBe(false);
+
+      const visibleWhenDisabled = await listPublicDecks();
+      expect(visibleWhenDisabled.length).toBe(1);
+      expect(visibleWhenDisabled[0].title).toBe("Real User Physics Deck");
+      expect(
+        await getPublicDeckBySlug("transformer-architecture-attention")
+      ).toBeNull();
+      expect(await listDeckComments(transformersDeck!.id)).toEqual([]);
+    } finally {
+      if (origDemoMode !== undefined) process.env.ENABLE_DEMO_MODE = origDemoMode;
+      else delete process.env.ENABLE_DEMO_MODE;
+      resetCommunityDemoSeedCacheForTests();
+    }
+  });
 });
