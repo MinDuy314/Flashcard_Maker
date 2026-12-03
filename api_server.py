@@ -11,14 +11,20 @@ import hmac
 import io
 import json
 import os
+import sqlite3
 import sys
 import tempfile
+import threading
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parent
 ADAPTERS_ROOT = (ROOT_DIR / "outputs" / "loso_adapters").resolve()
+PLATFORM_DB_PATH = Path(
+    os.environ.get("PLATFORM_DB_PATH") or (ROOT_DIR / "data" / "platform.db")
+).resolve()
+_DB_LOCK = threading.Lock()
 
 ALLOWED_UPLOAD_EXTENSIONS = {".pdf", ".docx", ".doc", ".pptx", ".ppt", ".txt", ".md"}
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024  # 25 MB raw file limit
@@ -149,6 +155,7 @@ class FlashcardAPIHandler(BaseHTTPRequestHandler):
             resp = {
                 "status": "healthy",
                 "auth_required": bool(secret),
+                "db_bridge_available": True,
                 "mlx_available": MLX_AVAILABLE,
                 "transformers_available": TRANSFORMERS_AVAILABLE,
                 "markitdown_available": MARKITDOWN_AVAILABLE,
@@ -315,6 +322,68 @@ class FlashcardAPIHandler(BaseHTTPRequestHandler):
 
         self._send_json(200, {"content": output_text, "source": engine})
 
+    def _open_platform_db(self) -> sqlite3.Connection:
+        PLATFORM_DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(PLATFORM_DB_PATH), timeout=30.0)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA foreign_keys=ON;")
+        return conn
+
+    def _handle_db_execute(self, body: dict):
+        sql = body.get("sql")
+        args = body.get("args", [])
+        if not isinstance(sql, str) or not sql.strip():
+            self._send_json(400, {"error": "sql string is required."})
+            return
+        if not isinstance(args, (list, dict)):
+            self._send_json(400, {"error": "args must be a list or object."})
+            return
+
+        with _DB_LOCK:
+            conn = self._open_platform_db()
+            try:
+                cursor = conn.execute(sql, args)
+                if cursor.description is not None:
+                    columns = [col[0] for col in cursor.description]
+                    rows = [dict(row) for row in cursor.fetchall()]
+                else:
+                    columns = []
+                    rows = []
+                conn.commit()
+                self._send_json(
+                    200,
+                    {
+                        "columns": columns,
+                        "rows": rows,
+                        "rowsAffected": cursor.rowcount if cursor.rowcount is not None else 0,
+                        "lastInsertRowid": cursor.lastrowid,
+                    },
+                )
+            except sqlite3.Error as err:
+                conn.rollback()
+                self._send_json(400, {"error": str(err)})
+            finally:
+                conn.close()
+
+    def _handle_db_execute_multiple(self, body: dict):
+        sql = body.get("sql")
+        if not isinstance(sql, str) or not sql.strip():
+            self._send_json(400, {"error": "sql string is required."})
+            return
+
+        with _DB_LOCK:
+            conn = self._open_platform_db()
+            try:
+                conn.executescript(sql)
+                conn.commit()
+                self._send_json(200, {"ok": True})
+            except sqlite3.Error as err:
+                conn.rollback()
+                self._send_json(400, {"error": str(err)})
+            finally:
+                conn.close()
+
     def do_POST(self):
         if not self._is_authorized():
             self._send_json(401, {"error": "Unauthorized: invalid or missing Bearer token"})
@@ -330,7 +399,11 @@ class FlashcardAPIHandler(BaseHTTPRequestHandler):
             return
 
         try:
-            if self.path == "/api/ingest/file":
+            if self.path == "/api/db/execute":
+                self._handle_db_execute(body)
+            elif self.path == "/api/db/execute-multiple":
+                self._handle_db_execute_multiple(body)
+            elif self.path == "/api/ingest/file":
                 self._handle_ingest_file(body)
             elif self.path == "/api/ingest/youtube":
                 self._handle_ingest_youtube(body)
