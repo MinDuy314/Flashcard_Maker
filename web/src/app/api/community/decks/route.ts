@@ -7,6 +7,7 @@ import {
   listPublicDecks,
   publishPublicDeck,
 } from "@/lib/community/repository";
+import { ensureDemoCommunitySeeded } from "@/lib/community/demoSeeder";
 
 export const dynamic = "force-dynamic";
 
@@ -34,6 +35,7 @@ const publishSchema = z.object({
 });
 
 export async function GET(req: Request) {
+  await ensureDemoCommunitySeeded();
   const { searchParams } = new URL(req.url);
   const q = searchParams.get("q") || undefined;
   const tag = searchParams.get("tag") || undefined;

@@ -7,6 +7,8 @@ import type {
 } from "@/types";
 import { getDbClient } from "@/lib/db/client";
 import { ensureDatabaseMigrated } from "@/lib/db/migrations";
+import { isDemoModeEnabled } from "@/lib/auth/auth.config";
+import { DEMO_COMMUNITY_USER_PREFIX } from "./demoSeeder";
 
 export const AUTO_HIDE_REPORT_THRESHOLD = 3;
 
@@ -185,9 +187,13 @@ export async function listPublicDecks(filters?: {
 }): Promise<PublicDeckDTO[]> {
   await ensureDatabaseMigrated();
   const db = getDbClient();
-  const res = await db.execute(
-    "SELECT * FROM public_decks WHERE is_hidden = 0 ORDER BY copy_count DESC, created_at DESC LIMIT 100"
-  );
+  const demoEnabled = isDemoModeEnabled();
+  const res = await db.execute({
+    sql: demoEnabled
+      ? "SELECT * FROM public_decks WHERE is_hidden = 0 ORDER BY copy_count DESC, created_at DESC LIMIT 100"
+      : "SELECT * FROM public_decks WHERE is_hidden = 0 AND author_user_id NOT LIKE ? ORDER BY copy_count DESC, created_at DESC LIMIT 100",
+    args: demoEnabled ? [] : [`${DEMO_COMMUNITY_USER_PREFIX}%`],
+  });
   const all = (res.rows as unknown as DbPublicDeckRow[]).map(rowToPublicDeck);
 
   const q = filters?.query?.trim().toLowerCase() || "";
@@ -212,9 +218,12 @@ export async function getPublicDeckBySlug(
 ): Promise<PublicDeckDTO | null> {
   await ensureDatabaseMigrated();
   const db = getDbClient();
+  const demoEnabled = isDemoModeEnabled();
   const res = await db.execute({
-    sql: "SELECT * FROM public_decks WHERE slug = ? AND is_hidden = 0 LIMIT 1",
-    args: [slug],
+    sql: demoEnabled
+      ? "SELECT * FROM public_decks WHERE slug = ? AND is_hidden = 0 LIMIT 1"
+      : "SELECT * FROM public_decks WHERE slug = ? AND is_hidden = 0 AND author_user_id NOT LIKE ? LIMIT 1",
+    args: demoEnabled ? [slug] : [slug, `${DEMO_COMMUNITY_USER_PREFIX}%`],
   });
   const row = res.rows[0] as unknown as DbPublicDeckRow | undefined;
   return row ? rowToPublicDeck(row) : null;
@@ -253,9 +262,12 @@ export async function incrementPublicDeckCopy(
 ): Promise<PublicDeckDTO | null> {
   await ensureDatabaseMigrated();
   const db = getDbClient();
+  const demoEnabled = isDemoModeEnabled();
   await db.execute({
-    sql: "UPDATE public_decks SET copy_count = copy_count + 1 WHERE slug = ? AND is_hidden = 0",
-    args: [slug],
+    sql: demoEnabled
+      ? "UPDATE public_decks SET copy_count = copy_count + 1 WHERE slug = ? AND is_hidden = 0"
+      : "UPDATE public_decks SET copy_count = copy_count + 1 WHERE slug = ? AND is_hidden = 0 AND author_user_id NOT LIKE ?",
+    args: demoEnabled ? [slug] : [slug, `${DEMO_COMMUNITY_USER_PREFIX}%`],
   });
   return getPublicDeckBySlug(slug);
 }
@@ -265,9 +277,12 @@ export async function listDeckComments(
 ): Promise<CommunityCommentDTO[]> {
   await ensureDatabaseMigrated();
   const db = getDbClient();
+  const demoEnabled = isDemoModeEnabled();
   const res = await db.execute({
-    sql: "SELECT * FROM public_deck_comments WHERE deck_id = ? ORDER BY created_at DESC LIMIT 100",
-    args: [deckId],
+    sql: demoEnabled
+      ? "SELECT * FROM public_deck_comments WHERE deck_id = ? ORDER BY created_at DESC LIMIT 100"
+      : "SELECT * FROM public_deck_comments WHERE deck_id = ? AND user_id NOT LIKE ? ORDER BY created_at DESC LIMIT 100",
+    args: demoEnabled ? [deckId] : [deckId, `${DEMO_COMMUNITY_USER_PREFIX}%`],
   });
   return res.rows.map((r) => ({
     id: String(r.id),
