@@ -42,6 +42,41 @@ export function buildAnswerEvaluationPrompts(input: {
   return { systemPrompt, userPrompt };
 }
 
+function normalizeUnitScore(value: unknown, fallback: number): number {
+  const num =
+    typeof value === "number"
+      ? value
+      : typeof value === "string"
+        ? Number.parseFloat(value.replace("%", "").trim())
+        : Number.NaN;
+  if (!Number.isFinite(num)) return fallback;
+  const scaled = num > 1 && num <= 100 ? num / 100 : num;
+  return Math.max(0, Math.min(1, Number(scaled.toFixed(4))));
+}
+
+function normalizeVerdict(
+  value: unknown
+): "correct" | "partial" | "incorrect" | "uncertain" | unknown {
+  if (typeof value !== "string") return value;
+  const v = value.trim().toLowerCase();
+  if (v === "partially_correct" || v === "partially correct") return "partial";
+  if (v === "wrong" || v === "false") return "incorrect";
+  if (v === "true" || v === "accurate") return "correct";
+  return v;
+}
+
+function normalizeStringArray(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value
+      .map((item) => (typeof item === "string" ? item.trim() : ""))
+      .filter(Boolean);
+  }
+  if (typeof value === "string" && value.trim()) {
+    return [value.trim()];
+  }
+  return [];
+}
+
 export function parseAndValidateAnswerEvaluation(
   rawOutput: string,
   fallbackExpected: string
@@ -49,8 +84,35 @@ export function parseAndValidateAnswerEvaluation(
   const parsed = extractJsonFromModelOutput(rawOutput);
   if (typeof parsed === "object" && parsed !== null) {
     const obj = parsed as Record<string, unknown>;
-    if (!obj.expectedAnswer) {
+    const normalizedVerdict = normalizeVerdict(obj.verdict);
+    obj.verdict = normalizedVerdict;
+
+    const defaultScore =
+      normalizedVerdict === "correct"
+        ? 1
+        : normalizedVerdict === "partial"
+          ? 0.5
+          : 0;
+    obj.semanticScore = normalizeUnitScore(obj.semanticScore, defaultScore);
+    obj.confidence = normalizeUnitScore(
+      obj.confidence,
+      normalizedVerdict === "uncertain" ? 0.4 : 0.8
+    );
+
+    if (typeof obj.expectedAnswer !== "string" || !obj.expectedAnswer.trim()) {
       obj.expectedAnswer = fallbackExpected;
+    }
+    obj.missingConcepts = normalizeStringArray(obj.missingConcepts);
+    obj.incorrectConcepts = normalizeStringArray(obj.incorrectConcepts);
+
+    if (typeof obj.explanation !== "string" || !obj.explanation.trim()) {
+      obj.explanation =
+        normalizedVerdict === "correct"
+          ? "Answer captures the core concept accurately."
+          : "Compare your answer against the expected answer above.";
+    }
+    if (typeof obj.suggestedImprovement !== "string") {
+      obj.suggestedImprovement = "";
     }
   }
   return AnswerEvaluationSchema.parse(parsed);
@@ -70,7 +132,7 @@ export async function evaluateTypedAnswerLocal(
     userPrompt,
     ollamaModel: input.ollamaModel,
     loraAdapter: input.loraAdapter,
-    maxTokens: 280,
+    maxTokens: 350,
   });
 
   try {
