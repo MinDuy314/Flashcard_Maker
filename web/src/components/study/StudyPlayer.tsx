@@ -199,12 +199,25 @@ export function StudyPlayer({ user }: StudyPlayerProps) {
           engine: aiEngine,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) {
+      const rawText = await res.text();
+      let data: {
+        error?: string;
+        evaluation?: ValidatedAnswerEvaluation;
+        isUncertain?: boolean;
+      } = {};
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        data = {};
+      }
+
+      if (!res.ok || !data.evaluation) {
         setRevealed(true);
         setEvalNotice(
           data.error ||
-            "Local AI grading is unavailable. Compare with the expected answer and self-rate below."
+            (res.status === 504
+              ? "Local AI evaluator timed out (HTTP 504). Please compare with the expected answer and self-rate."
+              : `Local AI grading is unavailable (HTTP ${res.status}). Compare with the expected answer and self-rate below.`)
         );
         return;
       }

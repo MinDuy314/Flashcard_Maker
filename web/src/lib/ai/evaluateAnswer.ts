@@ -70,7 +70,7 @@ export async function evaluateTypedAnswerLocal(
     userPrompt,
     ollamaModel: input.ollamaModel,
     loraAdapter: input.loraAdapter,
-    maxTokens: 700,
+    maxTokens: 280,
   });
 
   try {
