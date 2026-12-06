@@ -5,7 +5,7 @@ import { evaluateTypedAnswerLocal } from "@/lib/ai/evaluateAnswer";
 import { LocalAIUnavailableError } from "@/lib/ai/localClient";
 import { requireSameOrigin } from "@/lib/security/csrf";
 
-export const maxDuration = 45;
+export const maxDuration = 60;
 
 const evaluateSchema = z.object({
   question: z.string().trim().min(1),
