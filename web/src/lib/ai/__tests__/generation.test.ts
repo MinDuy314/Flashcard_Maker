@@ -140,5 +140,19 @@ describe("AI Generation Schemas, Citation Verification & Local Fallbacks", () =>
     );
     expect(recovered.verdict).toBe("correct");
     expect(recovered.semanticScore).toBe(0.95);
+
+    const unquotedKeyJson = `{
+      "verdict": "correct",
+      "semanticScore": 0.9,
+      confidence: 0.85,
+      // comment line
+      'explanation': "Accurate answer.",
+    }`;
+    const recovered2 = parseAndValidateAnswerEvaluation(
+      unquotedKeyJson,
+      "Expected"
+    );
+    expect(recovered2.verdict).toBe("correct");
+    expect(recovered2.confidence).toBe(0.85);
   });
 });

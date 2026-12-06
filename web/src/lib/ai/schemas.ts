@@ -76,9 +76,20 @@ function tryParseJsonRelaxed(candidate: string): unknown {
   try {
     return JSON.parse(candidate);
   } catch {
-    // Strip trailing commas before } or ] (common in small local LLM outputs)
-    const noTrailingCommas = candidate.replace(/,\s*([}\]])/g, "$1");
-    return JSON.parse(noTrailingCommas);
+    // Stage 2: strip line-start // comments and trailing commas before } or ]
+    const noCommentsOrTrailing = candidate
+      .replace(/^\s*\/\/.*$/gm, "")
+      .replace(/,\s*([}\]])/g, "$1");
+    try {
+      return JSON.parse(noCommentsOrTrailing);
+    } catch {
+      // Stage 3: quote unquoted or single-quoted object keys
+      const repairedKeys = noCommentsOrTrailing
+        .replace(/([{,]\s*)'([^']+)'(\s*:)/g, '$1"$2"$3')
+        .replace(/([{,]\s*)([A-Za-z_][A-Za-z0-9_]*)(\s*:)/g, '$1"$2"$3')
+        .replace(/,\s*([}\]])/g, "$1");
+      return JSON.parse(repairedKeys);
+    }
   }
 }
 
