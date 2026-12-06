@@ -89,4 +89,43 @@ describe("AI Generation Schemas, Citation Verification & Local Fallbacks", () =>
     const summary = summarizeHeuristic(text, "Learning Science");
     expect(summary.keyPoints.length).toBeGreaterThan(0);
   });
+
+  it("normalizes Qwen answer evaluation JSON variations while rejecting invalid payloads", async () => {
+    const { parseAndValidateAnswerEvaluation } = await import(
+      "@/lib/ai/evaluateAnswer"
+    );
+
+    const rawQwen = [
+      "Here is the grading:",
+      "```json",
+      JSON.stringify({
+        verdict: "Partially Correct",
+        semanticScore: "75%",
+        confidence: 85,
+        missingConcepts: null,
+        incorrectConcepts: "confused supervised with unsupervised",
+        suggestedImprovement: null,
+      }),
+      "```",
+    ].join("\n");
+
+    const parsed = parseAndValidateAnswerEvaluation(
+      rawQwen,
+      "Supervised learning uses labeled pairs."
+    );
+    expect(parsed.verdict).toBe("partial");
+    expect(parsed.semanticScore).toBe(0.75);
+    expect(parsed.confidence).toBe(0.85);
+    expect(parsed.expectedAnswer).toBe("Supervised learning uses labeled pairs.");
+    expect(parsed.missingConcepts).toEqual([]);
+    expect(parsed.incorrectConcepts).toEqual([
+      "confused supervised with unsupervised",
+    ]);
+    expect(parsed.suggestedImprovement).toBe("");
+    expect(parsed.explanation.length).toBeGreaterThan(0);
+
+    expect(() =>
+      parseAndValidateAnswerEvaluation("Not JSON at all", "Expected")
+    ).toThrow();
+  });
 });
