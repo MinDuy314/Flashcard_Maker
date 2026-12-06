@@ -155,4 +155,19 @@ describe("AI Generation Schemas, Citation Verification & Local Fallbacks", () =>
     expect(recovered2.verdict).toBe("correct");
     expect(recovered2.confidence).toBe(0.85);
   });
+
+  it("enforces grounding, atomicity, interrogative fronts, and safe MCQ constraints in generation prompts", async () => {
+    const { buildCardGenerationPrompts } = await import("@/lib/ai/generation");
+    const quick = buildCardGenerationPrompts({
+      text: "Newton's second law states F = m * a.",
+      mode: "quick",
+      engine: "local-qwen",
+    });
+
+    expect(quick.systemPrompt).toContain("GROUNDING:");
+    expect(quick.systemPrompt).toContain("ATOMICITY:");
+    expect(quick.systemPrompt).toContain("FRONT FORMAT:");
+    expect(quick.systemPrompt).toContain("Never output cardType 'mcq' with null or empty choices");
+    expect(quick.systemPrompt).toContain("qa, definition, cloze");
+  });
 });
