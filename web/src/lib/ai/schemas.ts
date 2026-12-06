@@ -72,6 +72,16 @@ export function wrapUntrustedMaterial(rawText: string): string {
   return `<UNTRUSTED_STUDY_MATERIAL>\n${sanitized}\n</UNTRUSTED_STUDY_MATERIAL>`;
 }
 
+function tryParseJsonRelaxed(candidate: string): unknown {
+  try {
+    return JSON.parse(candidate);
+  } catch {
+    // Strip trailing commas before } or ] (common in small local LLM outputs)
+    const noTrailingCommas = candidate.replace(/,\s*([}\]])/g, "$1");
+    return JSON.parse(noTrailingCommas);
+  }
+}
+
 export function extractJsonFromModelOutput(rawOutput: string): unknown {
   let cleaned = rawOutput.trim();
   if (cleaned.includes("```")) {
@@ -82,16 +92,16 @@ export function extractJsonFromModelOutput(rawOutput: string): unknown {
   }
 
   try {
-    return JSON.parse(cleaned);
+    return tryParseJsonRelaxed(cleaned);
   } catch {
     // Try extracting the outermost JSON array or object
     const arrayMatch = cleaned.match(/\[\s*\{[\s\S]*\}\s*\]/);
     if (arrayMatch) {
-      return JSON.parse(arrayMatch[0]);
+      return tryParseJsonRelaxed(arrayMatch[0]);
     }
     const objMatch = cleaned.match(/\{[\s\S]*\}/);
     if (objMatch) {
-      return JSON.parse(objMatch[0]);
+      return tryParseJsonRelaxed(objMatch[0]);
     }
     throw new Error("Model output did not contain valid JSON.");
   }

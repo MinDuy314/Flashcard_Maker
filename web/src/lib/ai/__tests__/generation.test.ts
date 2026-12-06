@@ -127,5 +127,18 @@ describe("AI Generation Schemas, Citation Verification & Local Fallbacks", () =>
     expect(() =>
       parseAndValidateAnswerEvaluation("Not JSON at all", "Expected")
     ).toThrow();
+
+    const trailingCommaJson = `{
+      "verdict": "correct",
+      "semanticScore": 0.95,
+      "confidence": 0.9,
+      "explanation": "Matches the core definition.",
+    }`;
+    const recovered = parseAndValidateAnswerEvaluation(
+      trailingCommaJson,
+      "Expected"
+    );
+    expect(recovered.verdict).toBe("correct");
+    expect(recovered.semanticScore).toBe(0.95);
   });
 });
