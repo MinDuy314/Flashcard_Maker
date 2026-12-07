@@ -186,8 +186,8 @@ export function CommunityLibrary() {
             Community Deck Library
           </h1>
           <p className="text-xs text-slate-500 mt-1">
-            Decks are private by default. Published decks exclude private notes, source text,
-            citations, and study history.
+            Browse decks shared by learners. Your personal notes, uploaded files, and study history
+            always stay private.
           </p>
         </div>
 

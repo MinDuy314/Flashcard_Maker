@@ -55,8 +55,7 @@ export default function RegisterPage() {
         <div>
           <h1 className="text-xl font-bold text-slate-900">Create your account</h1>
           <p className="text-xs text-slate-500 mt-1">
-            Private by default. Your workspace and flashcards live in your browser&apos;s isolated
-            IndexedDB store.
+            Private by default. Your notes and flashcards are saved safely in this browser.
           </p>
         </div>
 

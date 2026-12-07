@@ -84,9 +84,9 @@ function LoginForm() {
     <div className="max-w-md mx-auto px-4 py-12">
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 sm:p-8 flex flex-col gap-5">
         <div>
-          <h1 className="text-xl font-bold text-slate-900">Sign in to Flashcard AI</h1>
+          <h1 className="text-xl font-bold text-slate-900">Sign in to Memora</h1>
           <p className="text-xs text-slate-500 mt-1">
-            Personal learning data stays local in this browser, isolated to your account.
+            Your notes, decks, and study progress stay private in this browser.
           </p>
         </div>
 
@@ -183,7 +183,7 @@ function LoginForm() {
                   className="w-full py-2.5 px-4 rounded-xl text-xs font-medium border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 transition-colors flex items-center justify-center gap-2"
                 >
                   <FlaskConical className="w-4 h-4 text-amber-700" />
-                  One-Click Demo Sandbox Login (Isolated Data)
+                  Try Demo Workspace (No Sign-Up Needed)
                 </button>
               )}
             </div>
@@ -200,8 +200,8 @@ function LoginForm() {
         <div className="p-3 rounded-xl bg-slate-50 border border-slate-100 text-[11px] text-slate-500 flex items-start gap-2">
           <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
           <span>
-            Signing in on another browser or device authenticates your profile, but local notes and
-            flashcards stay on each device unless transferred via ZIP backup.
+            Signing in on another device opens your account, while your personal notes and decks
+            stay on each device unless you export a backup.
           </span>
         </div>
       </div>

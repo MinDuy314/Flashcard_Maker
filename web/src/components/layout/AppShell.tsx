@@ -80,8 +80,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <div className="flex items-center gap-2">
               <FlaskConical className="w-4 h-4 text-amber-700 shrink-0" />
               <span>
-                <strong>Demo Sandbox Environment:</strong> Data is stored locally in an isolated{" "}
-                <code>demo_sandbox</code> browser store and never touches real user accounts.
+                <strong>Demo Mode:</strong> You&apos;re exploring a sample workspace saved only in
+                this browser. Changes here won&apos;t affect any real account.
               </span>
             </div>
             <div className="flex items-center gap-3">
@@ -114,10 +114,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <Sparkles className="w-4 h-4" />
               </span>
               <span className="font-bold text-slate-900 tracking-tight text-sm sm:text-base">
-                Flashcard AI
+                Memora
               </span>
               <span className="hidden xl:inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                <ShieldCheck className="w-3 h-3" /> Local-First
+                <ShieldCheck className="w-3 h-3" /> Private &amp; Local
               </span>
             </Link>
 

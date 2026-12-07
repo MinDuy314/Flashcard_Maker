@@ -217,14 +217,14 @@ export default function Home() {
               <Sparkles className="w-5 h-5" />
             </span>
             <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-              Flashcard Maker
+              Memora
             </h1>
             <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
-              Qwen 2.5 3B Local & Vercel
+              Quick Studio
             </span>
           </div>
           <p className="text-sm text-slate-500 mt-1">
-            Transform study materials and lecture notes into high-yield, atomic Anki flashcards.
+            Turn your lecture notes and study text into clean, ready-to-study flashcards in seconds.
           </p>
         </div>
 
@@ -238,7 +238,7 @@ export default function Home() {
             }`}
           >
             <Sliders className="w-3.5 h-3.5" />
-            Model Backend ({mode})
+            Card Engine ({mode})
           </button>
         </div>
       </header>
@@ -247,7 +247,7 @@ export default function Home() {
       {showSettings && (
         <div className="my-4 p-4 rounded-xl bg-white border border-slate-200 shadow-sm transition-all">
           <h2 className="text-sm font-semibold text-slate-800 mb-3">
-            Local Inference Configuration (Cloud AI Disabled)
+            Choose Your Card Generator (Private &amp; Local)
           </h2>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-sm">
             <label
@@ -256,7 +256,7 @@ export default function Home() {
               }`}
             >
               <div className="flex items-center justify-between">
-                <span className="font-medium text-slate-900">Local Qwen 2.5 3B</span>
+                <span className="font-medium text-slate-900">Memora Local AI</span>
                 <input
                   type="radio"
                   name="mode"
@@ -265,7 +265,7 @@ export default function Home() {
                   className="accent-indigo-600"
                 />
               </div>
-              <span className="text-xs text-slate-500">Python bridge (127.0.0.1:8000 via DocExtract.py)</span>
+              <span className="text-xs text-slate-500">Uses your connected Qwen 2.5 3B server</span>
             </label>
 
             <label
@@ -283,7 +283,7 @@ export default function Home() {
                   className="accent-indigo-600"
                 />
               </div>
-              <span className="text-xs text-slate-500">Direct Ollama API (127.0.0.1:11434)</span>
+              <span className="text-xs text-slate-500">Connects to your local Ollama app</span>
             </label>
 
             <label
@@ -292,7 +292,7 @@ export default function Home() {
               }`}
             >
               <div className="flex items-center justify-between">
-                <span className="font-medium text-slate-900">Fast Heuristics</span>
+                <span className="font-medium text-slate-900">Instant Offline Rules</span>
                 <input
                   type="radio"
                   name="mode"
@@ -301,7 +301,7 @@ export default function Home() {
                   className="accent-indigo-600"
                 />
               </div>
-              <span className="text-xs text-slate-500">Offline regex &amp; markdown rules (non-AI)</span>
+              <span className="text-xs text-slate-500">Extracts definitions &amp; notes without AI</span>
             </label>
           </div>
 

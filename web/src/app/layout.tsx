@@ -4,9 +4,9 @@ import { AuthSessionProvider } from "@/components/providers/AuthSessionProvider"
 import { AppShell } from "@/components/layout/AppShell";
 
 export const metadata: Metadata = {
-  title: "Flashcard AI - Local-First Learning & Knowledge Platform",
+  title: "Memora — Private Flashcards & Smart Study",
   description:
-    "Local-first personal knowledge management, document ingestion, local Qwen/Ollama flashcard generation, and adaptive spaced repetition.",
+    "Turn notes, documents, and videos into study-ready flashcards with private AI and smart spaced repetition.",
 };
 
 export default function RootLayout({
